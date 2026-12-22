@@ -1,0 +1,1024 @@
+diff --git a/.github/workflows/validate.yml b/.github/workflows/validate.yml
+index 2199e309b3be96ab58669a18fe963862bd28f3a0..a3df38dc8aca1004311d8889eef14bc819d9aa03 100644
+--- a/.github/workflows/validate.yml
++++ b/.github/workflows/validate.yml
+@@ -29,6 +29,7 @@ jobs:
+       - run: swift test
+       - run: swift test --package-path Runtime
+       - run: python3 Scripts/test-bootstrap.py
++      - run: bash Scripts/test-trojan.sh
+   ios-build:
+     # Compile on GitHub's documented Xcode 27 preview image; no signing secrets.
+     # Deliberately opt-in because macOS minutes may count against the account.
+@@ -44,6 +45,8 @@ jobs:
+             sh /tmp/rustup-init.sh -y --profile minimal --no-modify-path
+           fi
+           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
++      - name: Check app proxy and iOS types without signing
++        run: bash Scripts/test-trojan.sh
+       - run: bash Scripts/build-macos.sh
+       - name: Preserve synthetic OCR fixture on failure
+         if: failure()
+diff --git "a/Docs/Trojan-\350\207\252\345\212\250\344\273\243\347\220\206.md" "b/Docs/Trojan-\350\207\252\345\212\250\344\273\243\347\220\206.md"
+new file mode 100644
+index 0000000000000000000000000000000000000000..394c59f2bf273ea29f2f3176e069399b0732aec0
+--- /dev/null
++++ "b/Docs/Trojan-\350\207\252\345\212\250\344\273\243\347\220\206.md"
+@@ -0,0 +1,51 @@
++# SkyPhone 手机自动代理 · 开发版
++
++这份源码基于 anandx/skydive-ios 的 6470130451b2d5246e930a66ccf7bd1a53e8a254（0.30.0，构建 107），独立分支 feature/skyphone-trojan。它不包含可安装的 IPA。原来的 TestFlight 应用不会随源码更新。
++
++## 使用范围
++
++第一次在修改版的 Settings → Automatic proxy 配置一个标准 Trojan TCP + TLS 节点。默认关闭，开启并保存后，每次发送相关 HTTPS 请求都会按需启动本地转发，结束或取消时关闭。不需要电脑提供局域网代理。系统和其他应用的路由保持原样。
++
++| 经过代理 | 保持原路径 |
++|---|---|
++| 应用内账户检查、设备码请求、令牌交换与刷新、用量查询 | Safari 登录页、127.0.0.1 登录回调 |
++| 会话协商 chatgpt.com/realtime/sd、两个域名的连通性测试 | WebRTC 实时音视频和数据通道 |
++| 仅 chatgpt.com 和 auth.openai.com 的 443 端口 | 本地 VPN、设备发现、开发镜像、反馈、独立 API key 模式 |
++
++这版只支持单节点。节点显示 TROJAN / UDP 不能确认它使用标准 TCP + TLS。WebSocket、gRPC、多路复用、特定传输插件、跳过证书校验和订阅批量导入均不支持。保持 Wi-Fi 开关开启，测试蜂窝数据时断开当前 Wi-Fi 网络并确认流量实际经蜂窝网络。
++
++## 配置
++
++1. 结束语音会话，打开齿轮 → Automatic proxy，打开开关。
++2. Server 填单个节点的主机名或 IP，Port 填节点端口。不要填网址、订阅地址或完整分享链接。
++3. Trojan password 使用该节点的密码。TLS server name 填服务方提供的 SNI。若服务器域名就是证书名，可以留空。使用 IP 连接而证书签给域名时通常需要填写 SNI。请只在自己的设备上输入，不要把节点凭据发给他人。
++4. 点 Test connection，分别查看两个域名。该测试使用当前输入的节点，不保存配置，不发送 ChatGPT 账户凭据。HTTP 401 或 403 也表明收到了 HTTPS 响应，不能证明账户可用。连接失败时先核对传输协议、地址、端口、SNI、证书和密码。
++5. 点 Save。重新启动应用，测试账户用量及 Start session。首次登录网页不可达时可尝试原有的设备码授权流程，在能访问授权页的设备上完成。
++6. 关闭开关并保存会保留节点，恢复系统网络。Remove saved node 会从钥匙串删除节点。仍在处理中的请求以开始时的配置为准。
++
++## 实现
++
++- GlideAccount.swift、SessionConnection.swift 和 GlideLive.swift 集中处理请求选择、VPN 检测和错误反馈。GlideHome.swift 增加入口，TrojanSettings.swift 提供表单。关闭时仍使用原先的 URLSession。
++- TrojanRoute.swift 使用本设备解锁时可用的钥匙串项目。读取失败时报告错误。启用后为每个请求建立独立的临时会话，禁用自动直连回退和重定向。没有引入新远程依赖。
++- TrojanRelay.swift 仅在 IPv4 回环地址监听随机端口，使用一次请求范围内的随机凭据。通过 Network.framework 连接节点，要求 TLS 1.2 或更新版本，采用系统证书验证。转发内部加密流量，不安装根证书。没有更改原有 Packet Tunnel。
++- TrojanWire.c 和 TrojanWire.h 经 SkydiveBridge.h 接入，解析受限的 HTTP CONNECT，请求头最多 8 KiB。只允许两个固定目标，使用 CommonCrypto 生成协议规定的 SHA-224 凭据，随第一段加密负载发送。节点密码及摘要均不应出现在日志、仓库、构建变量或截图里。
++- 实验分支使用独立私有仓库进行无签名构建，未更改作者的项目或签名。核心参考 [Trojan 协议规范](https://trojan-gfw.github.io/trojan/protocol)、[Apple ProxyConfiguration](https://developer.apple.com/documentation/network/proxyconfiguration)、[Apple TLS 证书名称验证](https://developer.apple.com/documentation/security/sec_protocol_options_set_tls_server_name%28_%3A_%3A%29)。
++
++## 验证和交付
++
++在 Windows 上用 GCC 编译并运行 Tests/Trojan/test_wire.c。覆盖分段输入、认证、域名与端口、异常输入、长度限制、固定报文样例。Swift 文件已做语法解析，无法在这里验证 iOS SDK 类型或真机功能。
++
++在具备 Xcode 27 的 macOS 环境中，从源码根目录运行以下命令。完整构建所需工具见原项目 README。手动触发的 validate.yml 也包括代理测试及无签名构建。
++
++```bash
++bash Scripts/test-trojan.sh
++bash Scripts/test-login.sh
++bash Scripts/test-live.sh
++bash Scripts/build-macos.sh
++```
++
++test-trojan.sh 在 macOS 上额外验证系统 URLSession 的回环 CONNECT 认证、TLS 握手失败时不直连、实际摘要及 iOS 文件类型检查。模拟服务不提供有效证书，不能替代真实节点测试。构建结果以对应补丁版本的 GitHub Actions 运行记录为准。下载到 IPA 后仍须单独核对测试结果。
++
++真机验证应分别对照关闭和开启代理、重新启动、无效密码、错误 SNI、节点断开、Wi-Fi 与蜂窝切换。确认退出后无残留监听，原手机控制测试仍通过。使用无操作指令的简单语音问答核对双向媒体和响应。若显示 Listening 但无回复，记录同一次会话的 Live connection、Audio packets sent、WebRTC signal 和 End reason。只保留统计值。若 HTTPS 已通但媒体仍失败，需要单独诊断 WebRTC。
++
++源码 ZIP 已包含所有改动，无需再应用补丁。单独的 patch 仅用于上面列出的干净原始提交，不能叠加先前的 SkyPhone-HTTPS-lab.patch。安装需要独立签名、匹配的 App 与扩展标识以及 Packet Tunnel 权限。请勿把开发者密钥、密码或真实节点信息打入构建。
+diff --git a/Examples/CellUseDemo/GlideAccount.swift b/Examples/CellUseDemo/GlideAccount.swift
+index c5ed12a2fc2b29c27d7608368679f984f7e936a7..19c0e7ef6c91922212a959c46f0e1830560cf25a 100644
+--- a/Examples/CellUseDemo/GlideAccount.swift
++++ b/Examples/CellUseDemo/GlideAccount.swift
+@@ -44,7 +44,7 @@ enum SkydiveAvailability: String {
+         request.setValue(session.accountID,forHTTPHeaderField:"ChatGPT-Account-Id")
+         request.setValue("aeon",forHTTPHeaderField:"X-OpenAI-Product-Sku")
+         request.setValue("application/json",forHTTPHeaderField:"Accept")
+-        guard let (data,response) = try? await http.data(for:request,delegate:NoRedirect()),
++        guard let (data,response) = try? await http.skyData(for:request,delegate:NoRedirect()),
+               (response as? HTTPURLResponse)?.statusCode == 200,
+               let result = try? JSONDecoder().decode(Response.self,from:data) else { return .unknown }
+         return result.selection.available ? .available : .unavailable
+@@ -184,7 +184,7 @@ struct SessionVault: SessionStorage {
+             request.httpBody = try JSONEncoder().encode(values)
+             request.setValue("application/json", forHTTPHeaderField:"Content-Type")
+         }
+-        let (data,response) = try await http.data(for:request)
++        let (data,response) = try await http.skyData(for:request)
+         try Task.checkCancellation()
+         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+         trace?.httpStatus = status
+@@ -294,7 +294,7 @@ struct SessionVault: SessionStorage {
+         request.setValue("Bearer " + current.access,forHTTPHeaderField:"Authorization")
+         request.setValue(current.accountID,forHTTPHeaderField:"ChatGPT-Account-Id")
+         request.setValue("application/json",forHTTPHeaderField:"Accept")
+-        guard let (data,response) = try? await http.data(for:request),
++        guard let (data,response) = try? await http.skyData(for:request),
+               (response as? HTTPURLResponse)?.statusCode == 200, !Task.isCancelled,
+               session?.access == current.access,
+               let snapshot = try? JSONDecoder().decode(AccountUsage.self,from:data),
+@@ -392,7 +392,7 @@ struct SessionVault: SessionStorage {
+         trace.stage = .realtimeRequest
+         trace.httpStatus = nil
+         trace.availabilityAtRequest = availability
+-        var (data,response) = try await http.data(for:request)
++        var (data,response) = try await http.skyData(for:request)
+         try Task.checkCancellation()
+         var requestSession = current
+         if (response as? HTTPURLResponse)?.statusCode == 401 {
+@@ -403,7 +403,7 @@ struct SessionVault: SessionStorage {
+             request.setValue("Bearer " + renewed.access,forHTTPHeaderField:"Authorization")
+             trace.stage = .realtimeRequest
+             trace.httpStatus = nil
+-            (data,response) = try await http.data(for:request)
++            (data,response) = try await http.skyData(for:request)
+             try Task.checkCancellation()
+         }
+         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+diff --git a/Examples/CellUseDemo/GlideHome.swift b/Examples/CellUseDemo/GlideHome.swift
+index 1fc815a9d594aff251269b00c6697702a7278862..f4fc4b0d50f01af81d60d1d0ec1886aaa9ac0878 100644
+--- a/Examples/CellUseDemo/GlideHome.swift
++++ b/Examples/CellUseDemo/GlideHome.swift
+@@ -738,6 +738,17 @@ private struct SkydiveSettings: View {
+                     }
+                 }
+                 Section {
++                    NavigationLink {
++                        TrojanSettings {
++                            if model.possibleVPNConflict { model.checkVPNReachability() }
++                            if account.signedIn && account.needsAccessDecision {
++                                Task { _ = await account.checkAccess() }
++                            }
++                        }
++                    } label: {
++                        settingLabel("Automatic proxy", icon: "network", color: .teal)
++                    }
++                    .disabled(live.active || account.busy || account.checkingAccess)
+                     Button { destination = .phone } label: {
+                         settingLabel("Phone control", icon: "iphone", color: .blue, disclosure: true)
+                     }
+diff --git a/Examples/CellUseDemo/GlideLive.swift b/Examples/CellUseDemo/GlideLive.swift
+index afbfda72973098671332b4b3e0c723da2140034c..37d07ebb9cc4215777d3c8f43d820621b231d5cb 100644
+--- a/Examples/CellUseDemo/GlideLive.swift
++++ b/Examples/CellUseDemo/GlideLive.swift
+@@ -592,7 +592,9 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+             } catch {
+                 guard generation == id else { return }
+                 trace.record(error)
+-                if ChatGPTReachability.isNetworkFailure(error) {
++                if let proxyError = error as? TrojanFailure {
++                    stop(proxyError.localizedDescription, failure)
++                } else if ChatGPTReachability.isNetworkFailure(error) {
+                     stop("Couldn’t reach ChatGPT. Check your connection. SkyPhone’s local VPN may replace another VPN. Try a network where ChatGPT works without one.", failure)
+                 } else { stop(error.localizedDescription, failure) }
+             }
+diff --git a/Examples/CellUseDemo/SessionConnection.swift b/Examples/CellUseDemo/SessionConnection.swift
+index a15116566c69cdb4f06ae36cd2cfe86f14a010cb..3dd80c1935d841d33aa79795811b93b8b121917f 100644
+--- a/Examples/CellUseDemo/SessionConnection.swift
++++ b/Examples/CellUseDemo/SessionConnection.swift
+@@ -1,5 +1,18 @@
+ import Foundation
+ 
++extension URLSession {
++    // Read the saved choice per request, including token renewal and the VPN probe.
++    // The original session (including URLProtocol fixtures) handles system mode.
++    func skyData(for request: URLRequest, delegate: (any URLSessionTaskDelegate)? = nil) async throws -> (Data, URLResponse) {
++        #if os(iOS)
++        if let profile = try TrojanVault.read(), profile.enabled {
++            return try await TrojanRoute.data(request, via: profile)
++        }
++        #endif
++        return try await data(for: request, delegate: delegate)
++    }
++}
++
+ /// Only finite categories and numeric transport metadata may reach analytics.
+ @MainActor
+ final class SessionConnection {
+@@ -66,6 +79,9 @@ enum ChatGPTReachability {
+     enum Result { case reachable, unreachable, unknown }
+ 
+     static func isNetworkFailure(_ error: Error) -> Bool {
++        #if os(iOS)
++        if error is TrojanFailure { return true }
++        #endif
+         guard let url = error as? URLError else { return false }
+         return [.timedOut, .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed,
+                 .networkConnectionLost, .notConnectedToInternet].contains(url.code)
+@@ -79,10 +95,10 @@ enum ChatGPTReachability {
+         config.timeoutIntervalForResource = 4
+         let session = URLSession(configuration:config)
+         defer { session.invalidateAndCancel() }
+-        var request = URLRequest(url:URL(string:"https://chatgpt.com/")!)
++        var request = URLRequest(url:URL(string:"https://chatgpt.com/")!, timeoutInterval:4)
+         request.httpMethod = "HEAD"
+         do {
+-            let (_, response) = try await session.data(for:request)
++            let (_, response) = try await session.skyData(for:request)
+             return response is HTTPURLResponse ? .reachable : .unknown
+         } catch {
+             return isNetworkFailure(error) ? .unreachable : .unknown
+diff --git a/Examples/CellUseDemo/SkydiveBridge.h b/Examples/CellUseDemo/SkydiveBridge.h
+index a855a235725801f10c9e65be8b21ca91ffd0f8ab..af0d8d193d48c6114d6973c4cadc9f45ad5ca5d0 100644
+--- a/Examples/CellUseDemo/SkydiveBridge.h
++++ b/Examples/CellUseDemo/SkydiveBridge.h
+@@ -1,4 +1,5 @@
+ #import "SkydiveAudio.h"
++#include "TrojanWire.h"
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stddef.h>
+diff --git a/Examples/CellUseDemo/TrojanRelay.swift b/Examples/CellUseDemo/TrojanRelay.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..489d897d8a6809bf9f797b92b3b31fa814baee5d
+--- /dev/null
++++ b/Examples/CellUseDemo/TrojanRelay.swift
+@@ -0,0 +1,204 @@
++import Foundation
++import Network
++import Security
++import CommonCrypto
++
++/// A private HTTP CONNECT endpoint for exactly one URLSession request. Its only
++/// outbound protocol is standard Trojan TCP over verified TLS. Never decrypt
++/// the inner TLS connection between URLSession and the service.
++@MainActor
++final class TrojanRelay {
++    private let listener: NWListener
++    private let profile: TrojanProfile
++    private let secret = UUID().uuidString
++    private let ready = AsyncThrowingStream<UInt16, Error>.makeStream()
++    private var clients: [UUID: TrojanFlow] = [:]
++    private var stopped = false
++
++    init(_ profile: TrojanProfile) throws {
++        let parameters = NWParameters.tcp
++        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
++        parameters.requiredInterfaceType = .loopback
++        listener = try NWListener(using: parameters)
++        self.profile = profile
++    }
++
++    func start() async throws -> ProxyConfiguration {
++        let deadline = Task { [weak self] in
++            try await Task.sleep(for: .seconds(3))
++            self?.ready.continuation.finish(throwing: TrojanFailure.listener)
++        }
++        defer { deadline.cancel() }
++        listener.stateUpdateHandler = { [weak self] state in
++            Task { @MainActor in
++                guard let self, !self.stopped else { return }
++                switch state {
++                case .ready:
++                    if let port = self.listener.port {
++                        self.ready.continuation.yield(port.rawValue)
++                        self.ready.continuation.finish()
++                    } else { self.stop() }
++                case .failed, .cancelled: self.stop()
++                default: break
++                }
++            }
++        }
++        listener.newConnectionHandler = { [weak self] client in
++            Task { @MainActor in
++                guard let self, !self.stopped, self.clients.count < 6 else {
++                    client.cancel()
++                    return
++                }
++                let id = UUID()
++                let flow = TrojanFlow(client, profile: self.profile, secret: self.secret) { [weak self] in
++                    self?.clients[id] = nil
++                }
++                self.clients[id] = flow
++                flow.start()
++            }
++        }
++        listener.start(queue: .main)
++        for try await number in ready.stream {
++            try Task.checkCancellation()
++            guard !stopped, let port = NWEndpoint.Port(rawValue: number) else { break }
++            var proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: port),
++                                           tlsOptions: nil)
++            proxy.applyCredential(username: "sky", password: secret)
++            proxy.allowFailover = false
++            // All requests of this disposable session go to the loopback relay.
++            // A fixed destination allowlist is enforced twice, before and inside it.
++            return proxy
++        }
++        try Task.checkCancellation()
++        throw TrojanFailure.listener
++    }
++
++    func stop() {
++        guard !stopped else { return }
++        stopped = true
++        ready.continuation.finish(throwing: TrojanFailure.listener)
++        listener.cancel()
++        for flow in clients.values { flow.stop() }
++        clients.removeAll()
++    }
++}
++
++/// NWConnection callbacks and all mutable state are confined to queue.
++/// One outstanding receive per direction, rescheduled only after the write.
++final class TrojanFlow: @unchecked Sendable {
++    private let queue = DispatchQueue(label: "SkyPhone.Trojan.flow")
++    private let client: NWConnection
++    private let profile: TrojanProfile
++    private let basic: String
++    private let finished: @MainActor @Sendable () -> Void
++    private var server: NWConnection?
++    private var closed = false
++    private var opened = false
++    private var input = Data()
++
++    init(_ client: NWConnection, profile: TrojanProfile, secret: String,
++         finished: @escaping @MainActor @Sendable () -> Void) {
++        self.client = client
++        self.profile = profile
++        basic = Data(("sky:" + secret).utf8).base64EncodedString()
++        self.finished = finished
++    }
++
++    func start() {
++        queue.async { [self] in
++            guard !closed else { return }
++            client.start(queue: queue)
++            readConnect()
++            queue.asyncAfter(deadline: .now() + 10) { [weak self] in
++                if self?.opened == false { self?.close() }
++            }
++        }
++    }
++
++    func stop() { queue.async { [self] in close() } }
++
++    private func close() {
++        guard !closed else { return }
++        closed = true
++        client.cancel()
++        server?.cancel()
++        Task { @MainActor [finished] in finished() }
++    }
++
++    private func readConnect() {
++        client.receive(minimumIncompleteLength: 1, maximumLength: 8192 - input.count) { [weak self] data, _, eof, error in
++            guard let self, !self.closed else { return }
++            guard error == nil, !eof, let data, !data.isEmpty else { self.close(); return }
++            self.input.append(data)
++            let target = self.input.withUnsafeBytes { bytes in
++                sky_connect_target(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, self.basic)
++            }
++            if target == SKY_MORE && self.input.count < 8192 { self.readConnect(); return }
++            self.input.removeAll()
++            if target == SKY_CHALLENGE {
++                let challenge = "HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"SkyPhone\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
++                self.client.send(content: Data(challenge.utf8), completion: .contentProcessed { [weak self] _ in
++                    self?.close()
++                })
++            } else if target == SKY_CHAT || target == SKY_AUTH {
++                self.dial(target)
++            } else { self.close() }
++        }
++    }
++
++    static func header(password: String, target: Int32) -> Data? {
++        var digest = [UInt8](repeating: 0, count: Int(CC_SHA224_DIGEST_LENGTH))
++        let passwordData = Data(password.utf8)
++        passwordData.withUnsafeBytes { bytes in
++            _ = CC_SHA224(bytes.baseAddress, CC_LONG(bytes.count), &digest)
++        }
++        var header = [UInt8](repeating: 0, count: 96)
++        let count = sky_trojan_header(target, digest, digest.count, &header, 96)
++        return count > 0 ? Data(header.prefix(count)) : nil
++    }
++
++    private func dial(_ target: Int32) {
++        guard let port = NWEndpoint.Port(rawValue: profile.port),
++              let prefix = Self.header(password: profile.password, target: target) else { close(); return }
++        let tls = NWProtocolTLS.Options()
++        if !profile.sni.isEmpty {
++            sec_protocol_options_set_tls_server_name(tls.securityProtocolOptions, profile.sni)
++        }
++        sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
++        let parameters = NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
++        let upstream = NWConnection(host: NWEndpoint.Host(profile.host), port: port, using: parameters)
++        server = upstream
++        upstream.stateUpdateHandler = { [weak self] state in
++            guard let self, !self.closed, let upstream = self.server else { return }
++            switch state {
++            case .ready:
++                guard !self.opened else { return }
++                self.opened = true
++                let ok = Data("HTTP/1.1 200 Connection Established\r\n\r\n".utf8)
++                self.client.send(content: ok, completion: .contentProcessed { [weak self] error in
++                    guard let self, !self.closed else { return }
++                    guard error == nil else { self.close(); return }
++                    self.pump(from: self.client, to: upstream, prefix: prefix)
++                    self.pump(from: upstream, to: self.client)
++                })
++            case .failed, .cancelled: self.close()
++            default: break
++            }
++        }
++        upstream.start(queue: queue)
++    }
++
++    private func pump(from source: NWConnection, to destination: NWConnection, prefix: Data? = nil) {
++        source.receive(minimumIncompleteLength: 1, maximumLength: 32768) { [weak self] bytes, _, eof, error in
++            guard let self, !self.closed else { return }
++            guard let bytes, !bytes.isEmpty else { self.close(); return }
++            let packet = prefix.map { $0 + bytes } ?? bytes
++            let last = eof || error != nil
++            destination.send(content: packet, completion: .contentProcessed { [weak self] failure in
++                guard let self, !self.closed else { return }
++                if last || failure != nil { self.close() }
++                else { self.pump(from: source, to: destination) }
++            })
++        }
++    }
++}
+diff --git a/Examples/CellUseDemo/TrojanRoute.swift b/Examples/CellUseDemo/TrojanRoute.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..184de22254edb06db9d2262429edc05fc9825925
+--- /dev/null
++++ b/Examples/CellUseDemo/TrojanRoute.swift
+@@ -0,0 +1,134 @@
++import Foundation
++import Security
++import Network
++
++enum TrojanFailure: LocalizedError {
++    case invalid, vault, listener, destination, connection, response
++    var errorDescription: String? {
++        switch self {
++        case .invalid: "Check the Trojan host, port, password and optional TLS server name."
++        case .vault: "Unlock this iPhone and check Automatic proxy in Settings."
++        case .listener: "Couldn’t start the private proxy. Check Automatic proxy in Settings."
++        case .destination: "This destination is not allowed by the automatic proxy."
++        case .connection: "Proxy connection failed. Check the node, password and TLS server name."
++        case .response: "The service did not return an HTTPS response."
++        }
++    }
++}
++
++struct TrojanProfile: Codable, Sendable {
++    var enabled = false
++    var host = ""
++    var port: UInt16 = 443
++    var password = ""
++    var sni = ""
++
++    private static func validHost(_ value: String) -> Bool {
++        if IPv4Address(value) != nil || IPv6Address(value) != nil { return true }
++        guard !value.isEmpty, value.utf8.count <= 253 else { return false }
++        return value.split(separator: ".", omittingEmptySubsequences: false).allSatisfy { label in
++            (1...63).contains(label.utf8.count) && label.first != "-" && label.last != "-" &&
++            label.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) ||
++                (97...122).contains($0) || $0 == 45 }
++        }
++    }
++
++    func validate() throws {
++        guard Self.validHost(host), port != 0, !password.isEmpty, password.utf8.count <= 4096,
++              sni.isEmpty || Self.validHost(sni) else { throw TrojanFailure.invalid }
++    }
++}
++
++/// One device-only keychain item. Never fall back to direct on corrupt or locked data.
++enum TrojanVault {
++    private static var query: [String: Any] {
++        [kSecClass as String: kSecClassGenericPassword,
++         kSecAttrService as String: (Bundle.main.bundleIdentifier ?? "SkyPhone") + ".trojan.v1",
++         kSecAttrAccount as String: "node"]
++    }
++
++    static func read() throws -> TrojanProfile? {
++        var q = query
++        q[kSecReturnData as String] = true
++        var item: CFTypeRef?
++        let status = SecItemCopyMatching(q as CFDictionary, &item)
++        if status == errSecItemNotFound { return nil }
++        guard status == errSecSuccess, let data = item as? Data,
++              let profile = try? JSONDecoder().decode(TrojanProfile.self, from: data)
++        else { throw TrojanFailure.vault }
++        try profile.validate()
++        return profile
++    }
++
++    static func save(_ profile: TrojanProfile) throws {
++        try profile.validate()
++        let fields: [String: Any] = [
++            kSecValueData as String: try JSONEncoder().encode(profile),
++            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly
++        ]
++        var status = SecItemUpdate(query as CFDictionary, fields as CFDictionary)
++        if status == errSecItemNotFound {
++            status = SecItemAdd(query.merging(fields) { _, new in new } as CFDictionary, nil)
++        }
++        guard status == errSecSuccess else { throw TrojanFailure.vault }
++    }
++
++    static func clear() throws {
++        let status = SecItemDelete(query as CFDictionary)
++        guard status == errSecSuccess || status == errSecItemNotFound else { throw TrojanFailure.vault }
++    }
++}
++
++private final class NoProxyRedirect: NSObject, URLSessionTaskDelegate {
++    func urlSession(_ session: URLSession, task: URLSessionTask,
++                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
++                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
++        completionHandler(nil)
++    }
++}
++
++@MainActor
++enum TrojanRoute {
++    static func permits(_ url: URL?) -> Bool {
++        guard let url, url.scheme?.lowercased() == "https", (url.port ?? 443) == 443,
++              url.user == nil, url.password == nil, let host = url.host?.lowercased() else { return false }
++        return host == "chatgpt.com" || host == "auth.openai.com"
++    }
++
++    /// Every call owns its listener, port, secret and connection pool. A VPN
++    /// switch cannot reuse an old direct connection in a proxied request.
++    static func data(_ request: URLRequest, via profile: TrojanProfile) async throws -> (Data, URLResponse) {
++        try Task.checkCancellation()
++        try profile.validate()
++        guard permits(request.url) else { throw TrojanFailure.destination }
++        let relay: TrojanRelay
++        do { relay = try TrojanRelay(profile) } catch { throw TrojanFailure.listener }
++        defer { relay.stop() }
++        let config = URLSessionConfiguration.ephemeral
++        config.httpCookieStorage = nil
++        config.urlCredentialStorage = nil
++        config.urlCache = nil
++        config.timeoutIntervalForResource = min(45, request.timeoutInterval)
++        config.proxyConfigurations = [try await relay.start()]
++        try Task.checkCancellation()
++        let session = URLSession(configuration: config)
++        defer { session.invalidateAndCancel() }
++        do {
++            let result = try await session.data(for: request, delegate: NoProxyRedirect())
++            try Task.checkCancellation()
++            return result
++        } catch {
++            try Task.checkCancellation()
++            throw TrojanFailure.connection
++        }
++    }
++
++    static func test(_ profile: TrojanProfile, host: String) async throws -> Int {
++        guard let url = URL(string: "https://" + host + "/"), permits(url) else { throw TrojanFailure.destination }
++        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
++        request.httpMethod = "HEAD"
++        let (_, response) = try await data(request, via: profile)
++        guard let http = response as? HTTPURLResponse else { throw TrojanFailure.response }
++        return http.statusCode
++    }
++}
+diff --git a/Examples/CellUseDemo/TrojanSettings.swift b/Examples/CellUseDemo/TrojanSettings.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..34e548ad35279f5b126efc5c9f47cff4dea5813d
+--- /dev/null
++++ b/Examples/CellUseDemo/TrojanSettings.swift
+@@ -0,0 +1,148 @@
++import SwiftUI
++
++struct TrojanSettings: View {
++    let saved: () -> Void
++    @Environment(\.dismiss) private var dismiss
++    @State private var profile = TrojanProfile()
++    @State private var port = "443"
++    @State private var hasSavedNode = false
++    @State private var loadFailed = false
++    @State private var didLoad = false
++    @State private var confirmingRemoval = false
++    @State private var testing: Task<Void, Never>?
++    @State private var feedback = ""
++
++    private func draft() throws -> TrojanProfile {
++        var node = profile
++        node.host = node.host.trimmingCharacters(in: .whitespacesAndNewlines)
++        node.sni = node.sni.trimmingCharacters(in: .whitespacesAndNewlines)
++        guard let number = UInt16(port) else { throw TrojanFailure.invalid }
++        node.port = number
++        try node.validate()
++        return node
++    }
++
++    private func load() {
++        do {
++            let stored = try TrojanVault.read()
++            profile = stored ?? TrojanProfile()
++            port = String(profile.port)
++            hasSavedNode = stored != nil
++            loadFailed = false
++            feedback = ""
++        } catch {
++            loadFailed = true
++            feedback = TrojanFailure.vault.localizedDescription
++        }
++    }
++
++    private func save() {
++        do {
++            if profile.enabled || hasSavedNode { try TrojanVault.save(draft()) }
++            saved()
++            dismiss()
++        } catch { feedback = error.localizedDescription }
++    }
++
++    private func test() {
++        testing = Task { @MainActor in
++            defer { testing = nil }
++            do {
++                let node = try draft()
++                var results: [String] = []
++                for host in ["chatgpt.com", "auth.openai.com"] {
++                    try Task.checkCancellation()
++                    feedback = (results + ["Testing " + host + "…"]).joined(separator: "\n")
++                    do {
++                        let status = try await TrojanRoute.test(node, host: host)
++                        results.append("\(host) · HTTP \(status)")
++                    } catch {
++                        try Task.checkCancellation()
++                        results.append(host + " · " + error.localizedDescription)
++                    }
++                }
++                feedback = results.joined(separator: "\n")
++            } catch is CancellationError {
++                feedback = ""
++            } catch { feedback = error.localizedDescription }
++        }
++    }
++
++    var body: some View {
++        Form {
++            if loadFailed {
++                Button("Retry loading settings") { load() }
++            } else {
++                Section {
++                    Toggle("Automatic proxy", isOn: $profile.enabled)
++                } footer: {
++                    Text("When enabled, SkyPhone connects on demand for ChatGPT account requests and session setup. Phone control stays local. WebRTC media and the browser sign-in page use their own network paths.")
++                }
++                .disabled(testing != nil)
++
++                if profile.enabled {
++                    Section {
++                        TextField("Server hostname or IP", text: $profile.host)
++                            .keyboardType(.URL)
++                        TextField("Port", text: $port).keyboardType(.numberPad)
++                        SecureField("Trojan password", text: $profile.password)
++                            .textContentType(nil)
++                        TextField("TLS server name (optional)", text: $profile.sni)
++                            .keyboardType(.URL)
++                    } header: {
++                        Text("Trojan · TCP over TLS")
++                    } footer: {
++                        Text("Enter a single node, not a subscription URL. Use the certificate name for SNI if different from the server. Settings are saved in this iPhone’s Keychain. Turning off the proxy keeps the saved node.")
++                    }
++                    .privacySensitive()
++                    .textInputAutocapitalization(.never)
++                    .autocorrectionDisabled()
++                    .disabled(testing != nil)
++                    Section {
++                        if let testing {
++                            HStack {
++                                ProgressView()
++                                Button("Cancel test") { testing.cancel() }
++                            }
++                        } else {
++                            Button("Test connection") { test() }
++                        }
++                    } footer: {
++                        Text("Tests the entered settings without saving or sending account credentials. Any HTTP status indicates an HTTPS response, not account access or a working voice session.")
++                    }
++                }
++            }
++            if !feedback.isEmpty { Section { Text(feedback).font(.footnote) } }
++            if hasSavedNode || loadFailed {
++                Button("Remove saved node", role: .destructive) { confirmingRemoval = true }
++                    .disabled(testing != nil)
++            }
++        }
++        .navigationTitle("Automatic proxy")
++        .navigationBarTitleDisplayMode(.inline)
++        .toolbar {
++            ToolbarItem(placement: .confirmationAction) {
++                Button("Save") { save() }
++                    .disabled(!didLoad || loadFailed || testing != nil)
++            }
++        }
++        .confirmationDialog("Remove the saved Trojan node and return to system networking?",
++                            isPresented: $confirmingRemoval, titleVisibility: .visible) {
++            Button("Remove node", role: .destructive) {
++                do {
++                    try TrojanVault.clear()
++                    saved()
++                    dismiss()
++                } catch { feedback = error.localizedDescription }
++            }
++        }
++        .onAppear {
++            if !didLoad { didLoad = true; load() }
++        }
++        .onDisappear { testing?.cancel() }
++        .onChange(of: profile.host) { feedback = "" }
++        .onChange(of: profile.password) { feedback = "" }
++        .onChange(of: port) { feedback = "" }
++        .onChange(of: profile.sni) { feedback = "" }
++    }
++}
+diff --git a/Examples/CellUseDemo/TrojanWire.c b/Examples/CellUseDemo/TrojanWire.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..d7316aeaa1a6a5758c7ca37f7aec29ed9809392b
+--- /dev/null
++++ b/Examples/CellUseDemo/TrojanWire.c
+@@ -0,0 +1,84 @@
++#include "TrojanWire.h"
++#include <string.h>
++
++static int equal_ci(const uint8_t *p, size_t n, const char *s) {
++    if (strlen(s) != n) return 0;
++    for (size_t i = 0; i < n; ++i) {
++        unsigned c = p[i];
++        if (c >= 'A' && c <= 'Z') c += 'a' - 'A';
++        if (c != (unsigned char)s[i]) return 0;
++    }
++    return 1;
++}
++
++// Reject ambiguous requests, bodies and pipelining. No client-supplied destination
++// or HTTP header is copied into the upstream connection.
++int sky_connect_target(const uint8_t *p, size_t n, const char *token) {
++    if (!token || !*token || n > 8192 || (!p && n)) return SKY_REJECT;
++    if (n < 4) return SKY_MORE;
++    size_t pos = 0;
++    int target = SKY_MORE, authorized = 0;
++    while (pos < n) {
++        size_t begin = pos;
++        while (pos < n && p[pos] != '\r') {
++            if (p[pos] < 32 || p[pos] > 126) return SKY_REJECT;
++            ++pos;
++        }
++        if (pos + 1 >= n) return n == 8192 ? SKY_REJECT : SKY_MORE;
++        if (p[pos + 1] != '\n') return SKY_REJECT;
++        size_t end = pos;
++        pos += 2;
++        if (begin == 0) {
++            if (equal_ci(p, end, "connect chatgpt.com:443 http/1.1")) target = SKY_CHAT;
++            else if (equal_ci(p, end, "connect auth.openai.com:443 http/1.1")) target = SKY_AUTH;
++            else return SKY_REJECT;
++            continue;
++        }
++        if (begin == end) {
++            if (pos != n) return SKY_REJECT;
++            return authorized ? target : SKY_CHALLENGE;
++        }
++        size_t k = begin;
++        while (k < end && p[k] != ':') {
++            if (p[k] == ' ') return SKY_REJECT;
++            ++k;
++        }
++        if (k == end || k == begin) return SKY_REJECT;
++        size_t v = k + 1;
++        while (v < end && p[v] == ' ') ++v;
++        if (equal_ci(p + begin, k - begin, "transfer-encoding")) return SKY_REJECT;
++        if (equal_ci(p + begin, k - begin, "content-length") &&
++            !(end - v == 1 && p[v] == '0')) return SKY_REJECT;
++        if (!equal_ci(p + begin, k - begin, "proxy-authorization")) continue;
++        if (authorized || end - v < 6 || !equal_ci(p + v, 6, "basic ")) return SKY_REJECT;
++        v += 6;
++        if (end - v != strlen(token)) return SKY_REJECT;
++        unsigned mismatch = 0;
++        for (size_t j = 0; j < end - v; ++j) mismatch |= p[v+j] ^ (uint8_t)token[j];
++        if (mismatch) return SKY_REJECT;
++        authorized = 1;
++    }
++    return n == 8192 ? SKY_REJECT : SKY_MORE;
++}
++
++size_t sky_trojan_header(int target, const uint8_t *digest, size_t digest_size,
++                         uint8_t *out, size_t capacity) {
++    static const char hex[] = "0123456789abcdef";
++    const char *host = target == SKY_CHAT ? "chatgpt.com" : target == SKY_AUTH ? "auth.openai.com" : NULL;
++    if (!host || !digest || digest_size != 28 || !out) return 0;
++    size_t len = strlen(host);
++    if (capacity < 65 + len) return 0;
++    size_t i = 0;
++    for (size_t j = 0; j < digest_size; ++j) {
++        out[i++] = (uint8_t)hex[digest[j] >> 4];
++        out[i++] = (uint8_t)hex[digest[j] & 15];
++    }
++    out[i++] = 13; out[i++] = 10;
++    out[i++] = 1; out[i++] = 3; // TCP CONNECT, domain name
++    out[i++] = (uint8_t)len;
++    memcpy(out + i, host, len);
++    i += len;
++    out[i++] = 1; out[i++] = 187; // 443, network byte order
++    out[i++] = 13; out[i++] = 10;
++    return i;
++}
+diff --git a/Examples/CellUseDemo/TrojanWire.h b/Examples/CellUseDemo/TrojanWire.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..1222ec8347565bf5f4add408b1a350b4ed23b95c
+--- /dev/null
++++ b/Examples/CellUseDemo/TrojanWire.h
+@@ -0,0 +1,11 @@
++#ifndef SKY_TROJAN_WIRE_H
++#define SKY_TROJAN_WIRE_H
++#include <stddef.h>
++#include <stdint.h>
++
++// Only the two returned target IDs can be encoded in an outbound request.
++enum { SKY_MORE = 0, SKY_CHAT = 1, SKY_AUTH = 2, SKY_CHALLENGE = -1, SKY_REJECT = -2 };
++int sky_connect_target(const uint8_t *bytes, size_t count, const char *expected_basic);
++size_t sky_trojan_header(int target, const uint8_t *digest, size_t digest_size,
++                         uint8_t *out, size_t capacity);
++#endif
+diff --git a/Scripts/test-trojan.sh b/Scripts/test-trojan.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..830c877bd36f935136ca18dc32ef33ecca8984d5
+--- /dev/null
++++ b/Scripts/test-trojan.sh
+@@ -0,0 +1,23 @@
++#!/bin/bash
++set -euo pipefail
++cd "$(dirname "$0")/.."
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++src=Examples/CellUseDemo
++if [[ "$(uname -s)" == Darwin ]]; then
++    # Link the C object and Swift test against the same macOS deployment target.
++    export MACOSX_DEPLOYMENT_TARGET=15.0
++fi
++cc -std=c11 -Wall -Wextra -Werror -I"$src" -c "$src/TrojanWire.c" -o "$tmp/wire.o"
++cc -std=c11 -Wall -Wextra -Werror -I"$src" Tests/Trojan/test_wire.c "$tmp/wire.o" -o "$tmp/wire"
++"$tmp/wire"
++if [[ "$(uname -s)" == Darwin ]]; then
++    swiftc -swift-version 6 -parse-as-library -target "$(uname -m)-apple-macosx15.0" \
++        -import-objc-header "$src/TrojanWire.h" "$src"/Trojan{Route,Relay}.swift \
++        Tests/Trojan/ProxySmoke.swift "$tmp/wire.o" -o "$tmp/proxy-smoke"
++    "$tmp/proxy-smoke"
++    xcrun --sdk iphoneos swiftc -typecheck -swift-version 6 -target arm64-apple-ios27.0 \
++        -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -import-objc-header "$src/TrojanWire.h" \
++        "$src"/Trojan{Route,Relay,Settings}.swift \
++        "$src"/{SessionConnection,GlideAccount,AccountUsage,BrowserLogin}.swift
++fi
+diff --git a/Tests/Trojan/ProxySmoke.swift b/Tests/Trojan/ProxySmoke.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..478b6a29fc973ad8be3e25664ec0435ceaff1751
+--- /dev/null
++++ b/Tests/Trojan/ProxySmoke.swift
+@@ -0,0 +1,86 @@
++import Foundation
++import Network
++
++// This server cannot complete the outer TLS handshake. It only checks that
++// URLSession's authenticated CONNECT arrived and the relay dialed over TLS.
++@MainActor
++private final class TLSProbe {
++    private let listener: NWListener
++    private let ports = AsyncThrowingStream<UInt16, Error>.makeStream()
++    private var peer: NWConnection?
++    private(set) var sawTLS = false
++
++    init() throws {
++        let parameters = NWParameters.tcp
++        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
++        listener = try NWListener(using: parameters)
++    }
++
++    func start() async throws -> UInt16 {
++        let timeout = Task { [weak self] in
++            try await Task.sleep(for: .seconds(4))
++            self?.ports.continuation.finish(throwing: TrojanFailure.listener)
++        }
++        defer { timeout.cancel() }
++        listener.stateUpdateHandler = { [weak self] state in
++            Task { @MainActor in
++                guard let self else { return }
++                if case .ready = state, let port = self.listener.port {
++                    self.ports.continuation.yield(port.rawValue)
++                    self.ports.continuation.finish()
++                }
++            }
++        }
++        listener.newConnectionHandler = { [weak self] connection in
++            Task { @MainActor in
++                guard let self else { connection.cancel(); return }
++                self.peer = connection
++                connection.start(queue: .main)
++                connection.receive(minimumIncompleteLength: 3, maximumLength: 4096) { [weak self] bytes, _, _, _ in
++                    Task { @MainActor in
++                        if let bytes, bytes.starts(with: [0x16, 0x03]) { self?.sawTLS = true }
++                        connection.cancel()
++                    }
++                }
++            }
++        }
++        listener.start(queue: .main)
++        for try await port in ports.stream { return port }
++        throw TrojanFailure.listener
++    }
++
++    func stop() { peer?.cancel(); listener.cancel() }
++}
++
++@main
++struct ProxySmoke {
++    @MainActor static func main() async throws {
++        for url in ["https://chatgpt.com/realtime/sd", "https://auth.openai.com/oauth/token"] {
++            precondition(TrojanRoute.permits(URL(string: url)))
++        }
++        for url in ["http://chatgpt.com", "https://chatgpt.com.evil.test", "https://10.7.0.1",
++                    "https://chatgpt.com:444", "https://login@auth.openai.com", "https://api.openai.com"] {
++            precondition(!TrojanRoute.permits(URL(string: url)))
++        }
++        var profile = TrojanProfile(enabled: true, host: "127.0.0.1", port: 443, password: "abc", sni: "example.test")
++        try profile.validate()
++        for invalid in ["", "a..b", "abc/test", "user@host", "a:443", "-bad", "https://fake.test"] {
++            var bad = profile
++            bad.host = invalid
++            do { try bad.validate(); fatalError("Invalid server accepted") }
++            catch TrojanFailure.invalid {}
++        }
++        let expected = "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7\r\n"
++        let frame = TrojanFlow.header(password: "abc", target: Int32(SKY_CHAT))
++        precondition(frame == Data(expected.utf8) + Data([1, 3, 11]) + Data("chatgpt.com".utf8) + Data([1, 187, 13, 10]))
++        let probe = try TLSProbe()
++        defer { probe.stop() }
++        profile.port = try await probe.start()
++        do {
++            _ = try await TrojanRoute.test(profile, host: "chatgpt.com")
++            fatalError("Invalid TLS server should never produce a successful response")
++        } catch TrojanFailure.connection {}
++        precondition(probe.sawTLS, "Check loopback CONNECT authentication and NWListener binding")
++        print("Trojan smoke: allowlist, profile, digest, authenticated CONNECT and TLS failure passed.")
++    }
++}
+diff --git a/Tests/Trojan/test_wire.c b/Tests/Trojan/test_wire.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..44084e044e3aeefffbe37171940f7a3385906b60
+--- /dev/null
++++ b/Tests/Trojan/test_wire.c
+@@ -0,0 +1,66 @@
++#include "TrojanWire.h"
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++
++#define CHAT "CONNECT chatgpt.com:443 HTTP/1.1\r\n"
++#define AUTH "CONNECT auth.openai.com:443 HTTP/1.1\r\n"
++#define BASIC "Proxy-Authorization: Basic dTpw\r\n"
++#define END "\r\n"
++
++static int parse(const char *text) {
++    return sky_connect_target((const uint8_t *)text, strlen(text), "dTpw");
++}
++
++static void fragments(const char *message, int target) {
++    for (size_t i = 0; i < strlen(message); i++) {
++        assert(sky_connect_target((const uint8_t *)message, i, "dTpw") == SKY_MORE);
++    }
++    assert(parse(message) == target);
++}
++
++static void check_header(int target, const char *host) {
++    // SHA-224("abc"), a public test vector. The production digest is computed by CommonCrypto.
++    const uint8_t digest[] = {
++        0x23,0x09,0x7d,0x22,0x34,0x05,0xd8,0x22,0x86,0x42,0xa4,0x77,0xbd,0xa2,
++        0x55,0xb3,0x2a,0xad,0xbc,0xe4,0xbd,0xa0,0xb3,0xf7,0xe3,0x6c,0x9d,0xa7
++    };
++    const char *expected = "23097d223405d8228642a477bda255b32aadbce4bda0b3f7e36c9da7\r\n\x01\x03";
++    uint8_t buf[96] = {0};
++    size_t length = 65 + strlen(host);
++    assert(sky_trojan_header(target, digest, 28, buf, length - 1) == 0);
++    assert(sky_trojan_header(target, digest, 27, buf, sizeof buf) == 0);
++    assert(sky_trojan_header(99, digest, 28, buf, sizeof buf) == 0);
++    assert(sky_trojan_header(target, digest, 28, buf, length) == length);
++    assert(!memcmp(buf, expected, 60));
++    assert(buf[60] == strlen(host));
++    assert(!memcmp(buf + 61, host, strlen(host)));
++    assert(!memcmp(buf + length - 4, "\x01\xbb\r\n", 4));
++    assert(!buf[length]);
++}
++
++int main(void) {
++    fragments(CHAT "Host: chatgpt.com:443\r\n" BASIC END, SKY_CHAT);
++    fragments(AUTH BASIC "Content-Length: 0\r\n" END, SKY_AUTH);
++    fragments(CHAT END, SKY_CHALLENGE);
++    assert(parse(CHAT "proxy-authorization: basic dTpw\r\n" END) == SKY_CHAT);
++    assert(parse(CHAT "Proxy-Authorization: Basic dTpx\r\n" END) == SKY_REJECT);
++    assert(parse(CHAT BASIC BASIC END) == SKY_REJECT);
++    assert(parse(CHAT BASIC END "extra") == SKY_REJECT);
++    assert(parse(CHAT BASIC "Content-Length: 1\r\n" END) == SKY_REJECT);
++    assert(parse(CHAT BASIC "Transfer-Encoding: chunked\r\n" END) == SKY_REJECT);
++    assert(parse("CONNECT chatgpt.com.invalid:443 HTTP/1.1\r\n" BASIC END) == SKY_REJECT);
++    assert(parse("CONNECT chatgpt.com:80 HTTP/1.1\r\n" BASIC END) == SKY_REJECT);
++    assert(parse("CONNECT 10.7.0.1:443 HTTP/1.1\r\n" BASIC END) == SKY_REJECT);
++    assert(parse("CONNECT api.openai.com:443 HTTP/1.1\r\n" BASIC END) == SKY_REJECT);
++    assert(parse("GET / HTTP/1.1\r\n" BASIC END) == SKY_REJECT);
++    assert(parse(CHAT "bad\nheader\r\n" BASIC END) == SKY_REJECT);
++    uint8_t huge[8193];
++    memset(huge, 'x', sizeof huge);
++    assert(sky_connect_target(huge, sizeof huge, "abc") == SKY_REJECT);
++    assert(sky_connect_target(huge, 8192, "abc") == SKY_REJECT);
++    check_header(SKY_CHAT, "chatgpt.com");
++    check_header(SKY_AUTH, "auth.openai.com");
++    puts("Trojan wire: fragmented CONNECT, authorization, allowlist, bounds and both destination frames passed.");
++    return 0;
++}

@@ -1,0 +1,354 @@
+diff --git a/Config/Info.plist b/Config/Info.plist
+index b8a984d652c206569d715abb82e238439cdcd2dc..c061c7fe622b04da46ce820e4d3e6d734a33c943 100644
+--- a/Config/Info.plist
++++ b/Config/Info.plist
+@@ -15,7 +15,7 @@
+     <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).reply</string>
+     <key>CFBundleURLSchemes</key><array><string>skyphonelab107</string></array>
+   </dict></array>
+-  <key>CFBundleVersion</key><string>110</string>
++  <key>CFBundleVersion</key><string>111</string>
+   <key>SkyPhoneFeedbackEnabled</key><string>$(SKYPHONE_FEEDBACK_ENABLED)</string>
+   <key>SkyPhoneReviewCode</key><string>$(SKYPHONE_REVIEW_CODE)</string>
+   <key>SkyPhoneMixpanelToken</key><string>$(SKYPHONE_MIXPANEL_TOKEN)</string>
+diff --git a/Examples/CellUseDemo/GlideHome.swift b/Examples/CellUseDemo/GlideHome.swift
+index f5acdd2e24561e614c64cbfb6f43e3145185e50f..3705d589a52b91be261dface4f90476710e6e11d 100644
+--- a/Examples/CellUseDemo/GlideHome.swift
++++ b/Examples/CellUseDemo/GlideHome.swift
+@@ -28,6 +28,7 @@ struct GlideHome: View {
+     @AppStorage("glide.connectedOnce") private var returning = false
+     @State private var reconnect: Task<Void,Never>?
+     @State private var cellular = LabCellularStep.idle
++    @State private var cellularRun: UUID?
+     private var canStart: Bool { returning || model.phoneReady }
+     @State private var showAccessConfirmation = false
+     @State private var login: Task<Void,Never>?
+@@ -516,7 +517,7 @@ struct GlideHome: View {
+         .accessibilityHidden(cellular != .idle)
+         .overlay {
+             if cellular != .idle {
+-                LabCellularPanel(step: cellular, advance: advanceCellular, cancel: cancelCellular)
++                LabCellularPanel(step: cellular, automatic: cellularRun != nil, advance: advanceCellular, cancel: cancelCellular)
+             }
+         }
+         .task(id:account.availability) {
+@@ -546,6 +547,7 @@ struct GlideHome: View {
+         }
+         .onChange(of:account.signedIn) { _, signedIn in
+             if !signedIn {
++                UserDefaults.standard.removeObject(forKey: "lab.cellular.share.v1")
+                 inbox.presented = false
+                 inbox.clear()
+                 live.clearSessionMessage()
+@@ -649,6 +651,7 @@ struct GlideHome: View {
+             Text("This and future shortcut runs will share your microphone and entire screen, including visible notifications, with OpenAI. Sharing continues when you return here until you tap Pause or Stop.")
+         }
+         .onChange(of:SkydiveLaunch.shared.pending,initial:true) { _,_ in handleShortcut() }
++        .onChange(of:LabShortcutRun.shared.id,initial:true) { _,_ in handleLabShortcut() }
+         .onChange(of:phase,initial:true) { _, phase in
+             if phase == .active {
+                 live.returnedToApp()
+@@ -679,7 +682,7 @@ struct GlideHome: View {
+             } else {
+                 model.sceneChanged(isBackground:phase == .background, streamingAudio:live.streaming)
+             }
+-            if phase == .active { handleShortcut() }
++            if phase == .active { handleLabShortcut(); handleShortcut() }
+         }
+         // iOS can return the permission result before the scene becomes active.
+         .onChange(of:resumeAfterNotifications && phase == .active) { _, ready in
+@@ -691,6 +694,27 @@ struct GlideHome: View {
+ }
+ 
+ private extension GlideHome {
++    func handleLabShortcut() {
++        let run = LabShortcutRun.shared
++        if let key = cellularRun, run.id != key {
++            if !live.active { reconnect?.cancel() }
++            return
++        }
++        guard phase == .active, let key = run.id, run.claim(key) else { return }
++        account.restoreIfNeeded()
++        guard cellular == .idle, cellularEligible, reconnect == nil, model.canChangePort,
++              !account.checkingAccess, !authorize, !inbox.presented, page == nil,
++              expandedReply == nil, !confirmAccountSwitch else {
++            run.finish(key)
++            if cellular == .idle && !live.active { problem = "请先回到已登录的 Lab 首页，完成配对后再运行快捷指令。" }
++            return
++        }
++        problem = ""
++        cellularRun = key
++        cellular = .connecting
++        reconnect = Task { @MainActor in await runCellularStart(automatic: key) }
++    }
++
+     var cellularEligible: Bool {
+         canStart && account.signedIn && !account.busy && !account.skydiveAccessDenied &&
+         !account.needsAccessDecision && !needsInitialCheck && !live.active &&
+@@ -720,22 +744,54 @@ private extension GlideHome {
+     }
+ 
+     // Keep one authenticated session from the offline step through handoff.
+-    // Neither a network change nor a fresh frame can start sharing by itself.
+-    func runCellularStart() async {
+-        defer { cellular = .idle; reconnect = nil }
++    // The shortcut requires a separate opt-in and a matching second action.
++    func runCellularStart(automatic key: UUID? = nil) async {
++        let run = LabShortcutRun.shared
++        defer {
++            if let key { run.finish(key) }
++            cellularRun = nil
++            cellular = .idle
++            reconnect = nil
++        }
+         let marker = await model.checkMarker()
+         do {
+             try Task.checkCancellation()
++            if let key {
++                // Give iOS a moment to apply the preceding Set Cellular Data action.
++                try await Task.sleep(for: .seconds(1))
++                guard run.current(key), phase == .active, !model.backgrounded else { throw LabCellularError.shortcut }
++            }
+             try await model.prepareOfflineControl()
+             try Task.checkCancellation()
+             let generation = model.controlGeneration
+             let deadline = ContinuousClock.now.advanced(by: .seconds(60))
++            if let key {
++                guard model.hasSession, !model.closing, model.externalRouteReady,
++                      model.readyToStream, run.markReady(key) else { throw LabCellularError.shortcut }
++            }
+             cellular = .restoreData
+             while true {
+                 try Task.checkCancellation()
+                 guard cellularEligible, !model.backgrounded, model.hasSession, !model.closing,
+                       generation == model.controlGeneration else { throw LabCellularError.lost }
+                 guard ContinuousClock.now < deadline else { throw LabCellularError.expired }
++                if let key {
++                    guard run.current(key) else { throw LabCellularError.shortcut }
++                    if phase == .active && cellular == .restoreData && run.consumeResume(key) {
++                        cellular = .checking
++                        var online = false
++                        for _ in 0..<3 {
++                            try await Task.sleep(for: .milliseconds(750))
++                            guard run.current(key), phase == .active, !model.backgrounded,
++                                  generation == model.controlGeneration, model.hasSession else { throw LabCellularError.lost }
++                            if await ChatGPTReachability.check() == .reachable { online = true; break }
++                        }
++                        try Task.checkCancellation()
++                        guard online else { throw LabCellularError.offline }
++                        guard run.current(key), phase == .active, !model.backgrounded,
++                              generation == model.controlGeneration else { throw LabCellularError.lost }
++                    }
++                }
+                 if phase == .active && (cellular == .checking || cellular == .sharing) {
+                     let sharing = cellular == .sharing
+                     let baseline = model.receivedFrameCount
+@@ -752,6 +808,11 @@ private extension GlideHome {
+                     guard model.receivedFrameCount > baseline else { throw LabCellularError.noFrame }
+                     guard model.inputReady else { throw LabCellularError.input }
+                     guard model.readyToStream else { throw LabCellularError.stale }
++                    if let key {
++                        guard run.current(key), run.stage == .consumed, phase == .active,
++                              !account.checkingAccess, !authorize, !inbox.presented, page == nil,
++                              expandedReply == nil, !confirmAccountSwitch else { throw LabCellularError.shortcut }
++                    }
+                     if sharing {
+                         let tap = ProcessInfo.processInfo.systemUptime
+                         let meter = Task { await account.usage() }
+@@ -760,7 +821,7 @@ private extension GlideHome {
+                         meter.cancel()
+                         throw LabCellularError.lost
+                     }
+-                    cellular = .verified
++                    cellular = key == nil ? .verified : .sharing
+                 }
+                 try await Task.sleep(for: .milliseconds(100))
+             }
+@@ -777,6 +838,7 @@ private extension GlideHome {
+ }
+ 
+ private struct SkydiveSettings: View {
++    @AppStorage("lab.cellular.share.v1") private var allowCellularSharing = false
+     let model: ProbeModel
+     let account: GlideAccount
+     let live: GlideLive
+@@ -889,6 +951,14 @@ private struct SkydiveSettings: View {
+                         Text("Stop the session to use phone control, run device tests, or sign out.")
+                     }
+                 }
++                Section {
++                    Toggle("允许蜂窝快捷指令自动共享", isOn: $allowCellularSharing)
++                        .disabled(live.active || !account.signedIn)
++                } header: {
++                    Text("Lab 111 · 蜂窝快捷指令")
++                } footer: {
++                    Text("启用后，运行这套快捷指令将向 OpenAI 共享麦克风、整个屏幕和可见通知。可随时暂停或停止。顺序为关闭蜂窝数据 → Lab 1 连接本机 → 打开蜂窝数据 → Lab 2 联网并开始共享（选 Lab 1 的结果）。中途取消请手动恢复蜂窝数据。")
++                }
+                 Section {
+                     Toggle("Use Bonjour port", isOn: Binding(
+                         get: { model.useDiscoveredPort },
+@@ -899,7 +969,7 @@ private struct SkydiveSettings: View {
+                     ))
+                     .disabled(live.active || !model.canChangePort)
+                 } header: {
+-                    Text("Lab 110 · Local connection")
++                    Text("Lab 111 · Local connection")
+                 } footer: {
+                     Text("Off uses the Lab 108 fixed port. On uses the port announced by the paired device through the same VPN. Test phone control below after switching. Resets on app restart.")
+                 }
+diff --git a/Examples/CellUseDemo/LabCellularPanel.swift b/Examples/CellUseDemo/LabCellularPanel.swift
+index 16690271def5566481ed8dff6e859be72b40b22a..df4ca80a52f494947e4a997b459ce0984a3184d6 100644
+--- a/Examples/CellUseDemo/LabCellularPanel.swift
++++ b/Examples/CellUseDemo/LabCellularPanel.swift
+@@ -44,7 +44,7 @@ enum LabCellularStep: Equatable {
+ }
+ 
+ enum LabCellularError: Error {
+-    case lost, expired, route, noFrame, input, stale
++    case lost, expired, route, noFrame, input, stale, shortcut, offline
+ 
+     var message: String {
+         switch self {
+@@ -54,24 +54,28 @@ enum LabCellularError: Error {
+         case .noFrame: return "原会话还在，但 5 秒内没有收到新画面。"
+         case .input: return "收到了新画面，但触控通道尚未就绪。"
+         case .stale: return "画面或控制状态未就绪。请保持手机解锁并竖屏。"
++        case .shortcut: return "快捷指令未完成或已过期。请确认蜂窝数据已打开，Lab 2 使用的是 Lab 1 的结果。"
++        case .offline: return "联网检查未通过。请确认蜂窝数据已打开，并检查自动代理。未开始共享。"
+         }
+     }
+ }
+ 
+ struct LabCellularPanel: View {
+     let step: LabCellularStep
++    let automatic: Bool
+     let advance: () -> Void
+     let cancel: () -> Void
+ 
+     var body: some View {
+         ScrollView {
+             VStack(spacing: 22) {
+-                Text("Lab 110 · 蜂窝网络实验").font(.subheadline).foregroundStyle(.secondary)
++                Text(automatic ? "Lab 111 · 蜂窝快捷指令" : "Lab 111 · 蜂窝网络实验").font(.subheadline).foregroundStyle(.secondary)
+                 Image(systemName: "antenna.radiowaves.left.and.right")
+                     .font(.system(size: 38)).foregroundStyle(.blue).accessibilityHidden(true)
+-                Text(step.title).font(.title.bold())
+-                Text(step.detail).font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
+-                if let action = step.action {
++                Text(automatic && step == .restoreData ? "等待快捷指令恢复网络" : step.title).font(.title.bold())
++                Text(automatic ? "请留在 Lab。联网和本机检查通过后，将向 OpenAI 共享麦克风和整个屏幕，包括通知。若中途停止，请确认蜂窝数据已恢复。" : step.detail)
++                    .font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
++                if let action = step.action, !automatic {
+                     Button(action, action: advance).buttonStyle(.borderedProminent).controlSize(.large)
+                 } else {
+                     ProgressView()
+diff --git a/Examples/CellUseDemo/StartSkydiveIntent.swift b/Examples/CellUseDemo/StartSkydiveIntent.swift
+index 84e0a697485481f8f3e3c985f63c3a9f3c3c91b7..61edd693d0b195c23f4bf7bad0b330dbfe2d69a6 100644
+--- a/Examples/CellUseDemo/StartSkydiveIntent.swift
++++ b/Examples/CellUseDemo/StartSkydiveIntent.swift
+@@ -2,6 +2,105 @@ import AppIntents
+ import Foundation
+ import Observation
+ 
++// Kept in the foreground app process only. A cancelled, stale or unrelated
++// shortcut must not be able to start sharing a later manual session.
++@MainActor @Observable final class LabShortcutRun {
++    static let shared = LabShortcutRun()
++    enum Stage { case idle, requested, connecting, ready, resume, consumed }
++    private(set) var stage = Stage.idle
++    private(set) var id: UUID?
++    private var deadline = ContinuousClock.now
++    var enabled: Bool { UserDefaults.standard.bool(forKey: "lab.cellular.share.v1") }
++
++    func current(_ key: UUID) -> Bool {
++        enabled && id == key && ContinuousClock.now < deadline
++    }
++
++    func finish(_ key: UUID) {
++        guard id == key else { return }
++        stage = .idle
++        id = nil
++    }
++
++    func prepare() async -> String {
++        if let old = id, !current(old) { finish(old) }
++        guard enabled, id == nil, !Task.isCancelled else { return "STOP" }
++        let key = UUID()
++        deadline = ContinuousClock.now.advanced(by: .seconds(18))
++        stage = .requested
++        id = key
++        while current(key) && !Task.isCancelled {
++            if stage == .ready { return key.uuidString }
++            do { try await Task.sleep(for: .milliseconds(80)) } catch { break }
++        }
++        finish(key)
++        return "STOP"
++    }
++
++    func claim(_ key: UUID) -> Bool {
++        guard current(key), stage == .requested else { return false }
++        stage = .connecting
++        return true
++    }
++
++    func markReady(_ key: UUID) -> Bool {
++        guard current(key), stage == .connecting else { return false }
++        deadline = ContinuousClock.now.advanced(by: .seconds(35))
++        stage = .ready
++        return true
++    }
++
++    func requestResume(_ ticket: String) -> Bool {
++        guard let key = UUID(uuidString: ticket), current(key), stage == .ready,
++              !Task.isCancelled else { return false }
++        stage = .resume
++        return true
++    }
++
++    func consumeResume(_ key: UUID) -> Bool {
++        guard current(key), stage == .resume else { return false }
++        stage = .consumed
++        return true
++    }
++}
++
++struct LabPrepareCellularIntent: AppIntent {
++    static let title: LocalizedStringResource = "Lab 1 · 连接本机"
++    static let description = IntentDescription("先关闭蜂窝数据。等到本机连接就绪后返回本次连接编号。下一步请始终打开蜂窝数据。")
++    static var supportedModes: IntentModes { .foreground(.immediate) }
++    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
++
++    @MainActor func perform() async throws -> some IntentResult & ReturnsValue<String> {
++        // Report ordinary failures as a value, so Shortcuts can restore data.
++        let ticket = await LabShortcutRun.shared.prepare()
++        return .result(value: ticket)
++    }
++}
++
++private enum LabHandoffError: LocalizedError {
++    case disabled, missing
++    var errorDescription: String? {
++        switch self {
++        case .disabled: return "请先在 SkyPhone Lab 设置中查看并开启“允许蜂窝快捷指令自动共享”。"
++        case .missing: return "没有可继续的本机连接。请确认蜂窝数据已恢复，再检查 Lab 首页和 Lab 1 的结果。"
++        }
++    }
++}
++
++struct LabResumeCellularIntent: AppIntent {
++    static let title: LocalizedStringResource = "Lab 2 · 联网并开始共享"
++    static let description = IntentDescription("蜂窝数据打开后使用 Lab 1 的结果。联网和本机检查通过后向 OpenAI 共享麦克风和整个屏幕。")
++    static var supportedModes: IntentModes { .foreground(.immediate) }
++    static var authenticationPolicy: IntentAuthenticationPolicy { .requiresLocalDeviceAuthentication }
++    @Parameter(title: "Lab 1 的结果") var ticket: String
++
++    @MainActor func perform() async throws -> some IntentResult {
++        guard LabShortcutRun.shared.enabled else { throw LabHandoffError.disabled }
++        guard LabShortcutRun.shared.requestResume(ticket) else { throw LabHandoffError.missing }
++        return .result()
++    }
++}
++
+ // Handoff survives a cold launch in memory only. Never start sharing later
+ // from an old shortcut request or resume an explicitly paused session.
+ @MainActor @Observable final class SkydiveLaunch {

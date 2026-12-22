@@ -1,0 +1,10 @@
+cell-use
+Copyright 2026 Raynan Wuyep and cell-use contributors.
+
+Original project code is licensed under the Apache License, Version 2.0.
+Third-party components retain their own licenses and copyright notices.
+See THIRD_PARTY_NOTICES.md and Licenses/.
+
+SkyPhone Lab modifications by Wj-119, 2026 (Apache-2.0).
+Source patches against anandx/skydive-ios at 6470130451b2d5246e930a66ccf7bd1a53e8a254.
+Each patch identifies the modified files. Retain upstream notices when building.

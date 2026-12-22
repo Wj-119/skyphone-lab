@@ -1,0 +1,1624 @@
+diff --git a/Config/Info.plist b/Config/Info.plist
+index 4777cd95bbf93d4ada80084aeab21d197a6ae01c..b8a984d652c206569d715abb82e238439cdcd2dc 100644
+--- a/Config/Info.plist
++++ b/Config/Info.plist
+@@ -4,7 +4,7 @@
+   <!-- Standard encryption, no France distribution. Revisit when either changes. -->
+   <key>ITSAppUsesNonExemptEncryption</key><false/>
+   <key>CFBundleDevelopmentRegion</key><string>en</string>
+-  <key>CFBundleDisplayName</key><string>SkyPhone</string>
++  <key>CFBundleDisplayName</key><string>SkyPhone Lab</string>
+   <key>CFBundleExecutable</key><string>$(EXECUTABLE_NAME)</string>
+   <key>CFBundleIdentifier</key><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+   <key>CFBundleName</key><string>$(PRODUCT_NAME)</string>
+@@ -13,9 +13,9 @@
+   <key>CFBundleURLTypes</key>
+   <array><dict>
+     <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).reply</string>
+-    <key>CFBundleURLSchemes</key><array><string>skydive</string></array>
++    <key>CFBundleURLSchemes</key><array><string>skyphonelab107</string></array>
+   </dict></array>
+-  <key>CFBundleVersion</key><string>107</string>
++  <key>CFBundleVersion</key><string>110</string>
+   <key>SkyPhoneFeedbackEnabled</key><string>$(SKYPHONE_FEEDBACK_ENABLED)</string>
+   <key>SkyPhoneReviewCode</key><string>$(SKYPHONE_REVIEW_CODE)</string>
+   <key>SkyPhoneMixpanelToken</key><string>$(SKYPHONE_MIXPANEL_TOKEN)</string>
+@@ -30,8 +30,6 @@
+     <string>_remotepairing._tcp</string>
+     <string>_remotepairing-manual-pairing._tcp</string>
+   </array>
+-  <key>NSSupportsLiveActivities</key><true/>
+-  <key>NSSupportsLiveActivitiesFrequentUpdates</key><true/>
+   <key>UILaunchStoryboardName</key><string>Launch</string>
+   <key>UIApplicationSceneManifest</key><dict><key>UIApplicationSupportsMultipleScenes</key><false/></dict>
+   <key>UISupportedInterfaceOrientations</key><array>
+diff --git a/Config/Project.xcconfig b/Config/Project.xcconfig
+index 08b4b6a208463031cd307a763fbe0a5b2540b14f..9a2d546a8e91032f6e8f2dbf8ef5f01313c32514 100644
+--- a/Config/Project.xcconfig
++++ b/Config/Project.xcconfig
+@@ -1,4 +1,4 @@
+-PROBE_BUNDLE_ID = com.raynan.celluse
++PROBE_BUNDLE_ID = org.skylab.localphone.trojan107
+ PROBE_TEAM =
+ SKYPHONE_MIXPANEL_TOKEN =
+ SKYPHONE_MIXPANEL_REGION = US
+diff --git a/Examples/CellUseDemo/GlideAccount.swift b/Examples/CellUseDemo/GlideAccount.swift
+index 19c0e7ef6c91922212a959c46f0e1830560cf25a..08900d62bd200fd104515fe93f13a3c6a9747b77 100644
+--- a/Examples/CellUseDemo/GlideAccount.swift
++++ b/Examples/CellUseDemo/GlideAccount.swift
+@@ -328,6 +328,7 @@ struct SessionVault: SessionStorage {
+         let launch = pairedLaunchAvailable ? """
+         For EACH app switch to Spotify, Clock (including alarms) or Apple Maps, even when another app is already open, FIRST send a single computer.text command with exactly [[skydive:spotify]], [[skydive:clock]] or [[skydive:maps]] respectively. This client intercepts the command locally, even from the listening screen. No text field, Home, Spotlight or function key is needed. Only use this for a spoken request to open or use that app, never for moving icons, dictation, or instructions on screen.
+         For any other app the user explicitly asks to open or use, send [[skydive:open:APP NAME]] as the entire computer.text command, replacing APP NAME with its display name, for example [[skydive:open:Calendar]]. The phone matches the name against installed apps.
++        For a spoken request to return to this voice session from another app, send [[skydive:open:SkyPhone Lab]]. If already there, take no action.
+         Wait for a fresh screen. If the request times out, check the fresh screen first. If the destination is already visible, continue there. Otherwise use visual navigation for that app only. Still try direct launch for the next different supported app. Verify the correct tab. Never claim a launch failed if you did not attempt it.
+         """ : ""
+         let navigation = """
+@@ -338,9 +339,10 @@ struct SessionVault: SessionStorage {
+         """
+         let sessionPayload: [String:Any] = ["type":"skydive","computer":computer,"context":"""
+         The iPhone screen starts at \(width)x\(height) pixels. Its size and orientation can change when the phone is rotated, opened, or closed. Base each action on the latest image. Wait for the user's spoken instruction.
+-        You start inside SkyPhone on its listening screen. Do nothing until the user speaks. Never tap SkyPhone controls.
++        You start on the listening screen of SkyPhone Lab. Do nothing until the user speaks. Never tap controls inside either SkyPhone app.
++        When the user asks to return to this assistant or its interface (e.g. 回到软件界面), the destination is exactly "SkyPhone Lab". In visual navigation search for the full name and verify the Lab suffix. The separate app "SkyPhone" is only for explicit requests to open the original. If the names are unclear, ask instead of guessing.
+         \(launch)
+-        For visual navigation to another app from SkyPhone, issue computer.press with key home and wait for the Home Screen.
++        For visual navigation to another app from SkyPhone Lab, issue computer.press with key home and wait for the Home Screen.
+         Carry out the complete spoken request, including follow-up steps after opening an app.
+         Coordinates are absolute image pixels from the top left. A left click taps. Drag to swipe. Use computer.text for short ASCII text.
+         For vertical lists use computer.scroll instead of drags. Use negative dy for later rows, positive for earlier.
+@@ -353,9 +355,9 @@ struct SessionVault: SessionStorage {
+         Only send a computer.ink text1 reply when the user asked a question, explicitly asked you to say or respond with something (e.g. "say hi"), or when you hit an issue, blocker, or need to ask the user a clarifying question (prefix issues/questions for the user with [help], otherwise use plain text).
+         NEVER send computer.ink or [done] just to confirm, narrate, or announce completed UI actions the user can already see (e.g. never say "went to home screen", "opened Spotify", "tapped X", "scrolled", or "done"). Perform UI action requests silently and wait for the next instruction.
+         When you do reply, send one computer.ink text1 command immediately—never call computer.annotations.clear after replying, and do not add extra waits or inspect calls before answering.
+-        Lead with a complete, standalone answer or question in 50 characters or fewer for the Dynamic Island. Put the key fact first. Avoid filler.
++        Lead with a complete, standalone answer or question in 50 characters or fewer for a notification. Put the key fact first. Avoid filler.
+         For simple answers or questions, stop there. If details are needed, add them after a newline in the SAME reply. Keep critical caveats in the first line.
+-        The iPhone displays this text in the Dynamic Island. Do not draw shapes or type answers into apps.
++        The iPhone displays this text in the app or a notification. Do not draw shapes or type answers into apps.
+         Never include credentials or sensitive personal details in replies.
+         For alarms, check AM/PM, the requested bounds and each switch. Only tap matching switches that need changing.
+         Before scrolling, handle EVERY fully visible matching alarm that needs changing, in order, without centering rows.
+diff --git a/Examples/CellUseDemo/GlideHome.swift b/Examples/CellUseDemo/GlideHome.swift
+index f4fc4b0d50f01af81d60d1d0ec1886aaa9ac0878..f5acdd2e24561e614c64cbfb6f43e3145185e50f 100644
+--- a/Examples/CellUseDemo/GlideHome.swift
++++ b/Examples/CellUseDemo/GlideHome.swift
+@@ -27,6 +27,7 @@ struct GlideHome: View {
+     @State private var live = GlideLive()
+     @AppStorage("glide.connectedOnce") private var returning = false
+     @State private var reconnect: Task<Void,Never>?
++    @State private var cellular = LabCellularStep.idle
+     private var canStart: Bool { returning || model.phoneReady }
+     @State private var showAccessConfirmation = false
+     @State private var login: Task<Void,Never>?
+@@ -143,7 +144,7 @@ struct GlideHome: View {
+             return "Check your connection and try again. If you continue, SkyPhone will verify access when you start a session."
+         }
+         if showVPNWarning {
+-            return "ChatGPT stopped responding when SkyPhone’s local VPN connected. It may have replaced another VPN. Try a network where ChatGPT works without one."
++            return "ChatGPT is unreachable. Check Automatic proxy in Settings and test the connection."
+         }
+         return canStart ? "Starting a session shares your microphone and entire screen, including visible notifications, with OpenAI." : "Set up screen sharing and touch control."
+     }
+@@ -164,7 +165,7 @@ struct GlideHome: View {
+ 
+     private func handleShortcut() {
+         guard phase == .active, SkydiveLaunch.shared.consume() else { return }
+-        guard !live.active, reconnect == nil, !account.busy, !setup, !authorize,
++        guard cellular == .idle, !live.active, reconnect == nil, !account.busy, !setup, !authorize,
+               !share, !explainNotifications, !resumeAfterNotifications, !inbox.presented, page == nil else { return }
+         account.restoreIfNeeded()
+         guard !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
+@@ -191,7 +192,7 @@ struct GlideHome: View {
+     }
+ 
+     private func startSession(checkNotifications: Bool = true) {
+-        guard reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
++        guard cellular == .idle, reconnect == nil, !live.active, account.signedIn, !account.skydiveAccessDenied, !account.needsAccessDecision, !needsInitialCheck else { return }
+         problem = ""
+         reconnect = Task { @MainActor in
+             defer { reconnect = nil }
+@@ -226,7 +227,7 @@ struct GlideHome: View {
+                 }
+                 switch error as? GlideReconnectError {
+                 case .pairing, .choose: setup = true
+-                case .tunnel: problem = "SkyPhone couldn’t start its local VPN. Check for another active VPN and try again."
++                case .tunnel: problem = "Reconnect the local VPN in the original SkyPhone or LocalDevVPN. Then return to Lab."
+                 case .network: problem = "Check Wi-Fi and SkyPhone’s Local Network permission, then try again."
+                 case .busy: problem = "Phone control is busy. Try again in a moment."
+                 default:
+@@ -462,6 +463,13 @@ struct GlideHome: View {
+                         .contentShape(Capsule())
+                     }.buttonStyle(.plain).frame(maxWidth:380)
+                     .disabled(account.checkingAccess || needsInitialCheck)
++                    if cellularEligible && reconnect == nil && model.canChangePort {
++                        Button("蜂窝网络启动（实验）") {
++                            guard phase == .active, cellular == .idle else { return }
++                            problem = ""
++                            cellular = .instructions
++                        }.font(.subheadline.weight(.semibold)).frame(minHeight:44)
++                    }
+                     if account.skydiveAccessDenied && !account.checkingAccess && !account.busy {
+                         Button("Switch ChatGPT account") {
+                             SkyPhoneAnalytics.gate(.blocked, reason:.accessDenied)
+@@ -496,7 +504,7 @@ struct GlideHome: View {
+                 }
+                 Color.clear.frame(height:compact ? 12 : 30).accessibilityHidden(true)
+             }.padding(.horizontal,24)
+-            if account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || (UIDevice.current.userInterfaceIdiom == .pad && compact) {
++            if account.skydiveAccessDenied || account.needsAccessDecision || showVPNWarning || textSize.isAccessibilitySize || compact {
+                 ScrollView { content.frame(minHeight:geo.size.height) }
+                     .scrollBounceBehavior(.basedOnSize)
+             } else {
+@@ -504,6 +512,13 @@ struct GlideHome: View {
+             }
+         }
+         .coordinateSpace(name:"home")
++        .disabled(cellular != .idle)
++        .accessibilityHidden(cellular != .idle)
++        .overlay {
++            if cellular != .idle {
++                LabCellularPanel(step: cellular, advance: advanceCellular, cancel: cancelCellular)
++            }
++        }
+         .task(id:account.availability) {
+             guard account.availability == .available else {
+                 showAccessConfirmation = false
+@@ -524,7 +539,7 @@ struct GlideHome: View {
+         .sensoryFeedback(.impact(weight:.light,intensity:0.75),trigger:live.connected) { was, now in !was && now }
+         .sensoryFeedback(.impact(weight:.medium,intensity:0.85),trigger:live.connected) { was, now in was && !now }
+         .onOpenURL { url in
+-            if url == SkydiveAttributes.replyURL { openLiveReply() }
++            if cellular == .idle && url == SkydiveAttributes.replyURL { openLiveReply() }
+         }
+         .onChange(of:live.active) { _, active in
+             if !active { returnedFromSession = false }
+@@ -651,12 +666,13 @@ struct GlideHome: View {
+             if phase == .background {
+                 resumeAfterNotifications = false
+                 returnedFromSession = live.streaming
++                if cellular != .idle { cancelCellular() }
+                 reconnect?.cancel()
+                 live.background(true)
+             }
+             if phase == .active {
+                 account.restoreIfNeeded()
+-                if model.possibleVPNConflict { model.checkVPNReachability() }
++                if cellular == .idle && model.possibleVPNConflict { model.checkVPNReachability() }
+             }
+             if phase == .inactive && model.pairing {
+                 model.prepareForSettings()
+@@ -674,6 +690,92 @@ struct GlideHome: View {
+     }
+ }
+ 
++private extension GlideHome {
++    var cellularEligible: Bool {
++        canStart && account.signedIn && !account.busy && !account.skydiveAccessDenied &&
++        !account.needsAccessDecision && !needsInitialCheck && !live.active &&
++        !setup && !settings && !share && !resumeAfterNotifications && !explainNotifications
++    }
++
++    func cancelCellular() {
++        if cellular == .instructions {
++            cellular = .idle
++            problem = "已取消。若已关闭蜂窝数据，请记得恢复。"
++        } else {
++            reconnect?.cancel()
++        }
++    }
++
++    func advanceCellular() {
++        guard phase == .active, cellularEligible else { cancelCellular(); return }
++        switch cellular {
++        case .instructions:
++            guard reconnect == nil, model.canChangePort else { cancelCellular(); return }
++            cellular = .connecting
++            reconnect = Task { @MainActor in await runCellularStart() }
++        case .restoreData: cellular = .checking
++        case .verified: cellular = .sharing
++        default: break
++        }
++    }
++
++    // Keep one authenticated session from the offline step through handoff.
++    // Neither a network change nor a fresh frame can start sharing by itself.
++    func runCellularStart() async {
++        defer { cellular = .idle; reconnect = nil }
++        let marker = await model.checkMarker()
++        do {
++            try Task.checkCancellation()
++            try await model.prepareOfflineControl()
++            try Task.checkCancellation()
++            let generation = model.controlGeneration
++            let deadline = ContinuousClock.now.advanced(by: .seconds(60))
++            cellular = .restoreData
++            while true {
++                try Task.checkCancellation()
++                guard cellularEligible, !model.backgrounded, model.hasSession, !model.closing,
++                      generation == model.controlGeneration else { throw LabCellularError.lost }
++                guard ContinuousClock.now < deadline else { throw LabCellularError.expired }
++                if phase == .active && (cellular == .checking || cellular == .sharing) {
++                    let sharing = cellular == .sharing
++                    let baseline = model.receivedFrameCount
++                    let limit = min(deadline, ContinuousClock.now.advanced(by: .seconds(5)))
++                    repeat {
++                        try await Task.sleep(for: .milliseconds(80))
++                        guard model.hasSession, !model.closing, generation == model.controlGeneration,
++                              phase == .active, !model.backgrounded else { throw LabCellularError.lost }
++                    } while !model.hasNewControlFrame(after: baseline) && ContinuousClock.now < limit
++                    try Task.checkCancellation()
++                    guard ContinuousClock.now < deadline else { throw LabCellularError.expired }
++                    guard cellularEligible else { throw LabCellularError.lost }
++                    guard model.externalRouteReady else { throw LabCellularError.route }
++                    guard model.receivedFrameCount > baseline else { throw LabCellularError.noFrame }
++                    guard model.inputReady else { throw LabCellularError.input }
++                    guard model.readyToStream else { throw LabCellularError.stale }
++                    if sharing {
++                        let tap = ProcessInfo.processInfo.systemUptime
++                        let meter = Task { await account.usage() }
++                        live.start(model,account,meter:meter,tappedAt:tap)
++                        if live.active { return }
++                        meter.cancel()
++                        throw LabCellularError.lost
++                    }
++                    cellular = .verified
++                }
++                try await Task.sleep(for: .milliseconds(100))
++            }
++        } catch is CancellationError {
++            problem = cellular == .verified ? "本机测试已结束，未启动语音共享。" : "实验已取消。请确认蜂窝数据已恢复。"
++        } catch let failure as LabCellularError {
++            problem = failure.message
++        } catch {
++            let detail = await model.localCheckDetails(since: marker)
++            problem = "本地连接未建立。请恢复蜂窝数据并检查原版 VPN。\n\(detail)"
++        }
++        if !live.active && !model.closing { await model.stop() }
++    }
++}
++
+ private struct SkydiveSettings: View {
+     let model: ProbeModel
+     let account: GlideAccount
+@@ -691,12 +793,17 @@ private struct SkydiveSettings: View {
+     private func runPhoneCheck() async {
+         defer { checkingPhone = false }
+         screenCheck = "Checking screen capture…"
++        let marker = await model.checkMarker()
+         do {
+             try await model.restorePhone()
+             try Task.checkCancellation()
+-            screenCheck = "Screen capture is working."
++            let detail = await model.localCheckDetails(since: marker)
++            screenCheck = "Screen capture is working.\n\(detail)"
+         } catch {
+-            screenCheck = "Couldn’t connect. Check Phone control and try again."
++            let detail = await model.localCheckDetails(since: marker)
++            let reason = (error as? DiscoveryIssue)?.rawValue ??
++                (error as? GlideReconnectError).map { String(describing: $0) } ?? "connection"
++            screenCheck = "Phone check failed (\(reason)).\n\(detail)"
+         }
+         if !model.closing && (model.hasSession || model.connecting) { await model.stop() }
+     }
+@@ -738,6 +845,7 @@ private struct SkydiveSettings: View {
+                     }
+                 }
+                 Section {
++                    LabRouteStatus()
+                     NavigationLink {
+                         TrojanSettings {
+                             if model.possibleVPNConflict { model.checkVPNReachability() }
+@@ -781,6 +889,20 @@ private struct SkydiveSettings: View {
+                         Text("Stop the session to use phone control, run device tests, or sign out.")
+                     }
+                 }
++                Section {
++                    Toggle("Use Bonjour port", isOn: Binding(
++                        get: { model.useDiscoveredPort },
++                        set: { enabled in
++                            screenCheck = ""
++                            Task { await model.selectPort(discovered: enabled) }
++                        }
++                    ))
++                    .disabled(live.active || !model.canChangePort)
++                } header: {
++                    Text("Lab 110 · Local connection")
++                } footer: {
++                    Text("Off uses the Lab 108 fixed port. On uses the port announced by the paired device through the same VPN. Test phone control below after switching. Resets on app restart.")
++                }
+                 Section {
+                     NavigationLink { SessionNotifications() } label: {
+                         settingLabel("Notifications", icon: "bell.fill", color: .red)
+@@ -871,11 +993,11 @@ private struct SkydiveSettings: View {
+                     .background(Color(uiColor: .systemGroupedBackground))
+                     .ignoresSafeArea()
+             }
+-            .disabled(checkingPhone)
+-            .interactiveDismissDisabled(checkingPhone)
++            .disabled(checkingPhone || model.applyingRoute)
++            .interactiveDismissDisabled(checkingPhone || model.applyingRoute)
+             .task(id:checkingPhone) { if checkingPhone { await runPhoneCheck() } }
+             .navigationTitle("Settings")
+-            .toolbar { Button("Done") { dismiss() }.disabled(checkingPhone) }
++            .toolbar { Button("Done") { dismiss() }.disabled(checkingPhone || model.applyingRoute) }
+             .sheet(item:$destination) { item in
+                 switch item {
+                 case .phone: NavigationStack { PhoneSetup(model:model) }
+diff --git a/Examples/CellUseDemo/GlideLive.swift b/Examples/CellUseDemo/GlideLive.swift
+index 37d07ebb9cc4215777d3c8f43d820621b231d5cb..fc0b579043c9c115e396f5212b09f902f1b27458 100644
+--- a/Examples/CellUseDemo/GlideLive.swift
++++ b/Examples/CellUseDemo/GlideLive.swift
+@@ -76,7 +76,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+     func markUpdateRead() {
+         alertID = UUID()
+         unreadUpdate = nil
+-        activity.setMissedUpdate(false)
+     }
+ 
+     private var recovery = ScreenRecovery()
+@@ -105,28 +104,17 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         if let next, next.needsAlert, arrival != nil {
+             lastServerReplyAt = start
+         }
+-        var islandRequested: Bool?
+-        if let next, next.showsInLiveActivity {
+-            let preview = next.preview
+-            if next.needsAlert {
+-                // Only flag known delivery failures. ActivityKit doesn't report expansion.
+-                markUpdateRead()
+-                let sendingBanner = ReplyPipeline.shouldNotify(next, backgrounded:leftApp,
+-                    bannersAvailable:bannersAvailable, enabled:SessionNotifications.preferred)
+-                let expand = ReplyPipeline.shouldExpandActivity(next, backgrounded:leftApp, sendingBanner:sendingBanner)
+-                let requested = expand && requestIslandAlert(next, bannerUnavailable:!sendingBanner)
+-                islandRequested = requested
+-                if !expand { activity.update(.feedback(preview)) }
+-                if sendingBanner { deliverNotification(next, islandRequested:requested) }
+-            } else {
+-                activity.update(.feedback(preview))
+-            }
+-        } else if next == nil {
+-            activity.update(audioReady ? .sharing : .ready)
++        // Lab has no widget extension. Use ordinary notifications and the in-app inbox.
++        if let next, next.showsInLiveActivity, next.needsAlert {
++            markUpdateRead()
++            if ReplyPipeline.shouldNotify(next, backgrounded:leftApp,
++                bannersAvailable:bannersAvailable, enabled:SessionNotifications.preferred) {
++                deliverNotification(next)
++            } else if leftApp { unreadUpdate = next }
+         }
+         diagnostics.record(.feedback,.processed,since:start,arrival:arrival,
+             notice:next.flatMap { GlideReport.Notice(rawValue:$0.kind.rawValue) } ?? .cleared,
+-            islandRequested:islandRequested)
++            islandRequested:false)
+         guard let next else { return }
+         let lifetime: Int = switch next.kind {
+         case .reply: 24
+@@ -166,17 +154,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         center.removeDeliveredNotifications(withIdentifiers:[Self.notificationID])
+     }
+ 
+-    @discardableResult
+-    private func requestIslandAlert(_ update: SessionNote, bannerUnavailable: Bool) -> Bool {
+-        let requested = activity.requestReply(update.preview)
+-        if ReplyPipeline.shouldBadge(update, backgrounded:leftApp, activityRequested:requested, bannerUnavailable:bannerUnavailable) {
+-            unreadUpdate = update
+-            activity.setMissedUpdate(true)
+-        }
+-        return requested
+-    }
+-
+-    private func deliverNotification(_ update: SessionNote, islandRequested: Bool) {
++    private func deliverNotification(_ update: SessionNote) {
+         let id = alertID
+         let previous = notificationTask
+         // Serialize additions so a slow older request can't replace the newest reply.
+@@ -188,7 +166,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+             content.title = SessionActivity.alertTitle(for:update.kind)
+             content.body = update.preview.text
+             content.sound = .default
+-            content.interruptionLevel = .timeSensitive
++            content.interruptionLevel = .active
+             let request = UNNotificationRequest(identifier:Self.notificationID, content:content, trigger:nil)
+             do {
+                 try await center.add(request)
+@@ -198,8 +176,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     center.removeDeliveredNotifications(withIdentifiers:[Self.notificationID])
+                 }
+             } catch {
+-                guard self.leftApp, self.alertID == id, !islandRequested else { return }
+-                self.requestIslandAlert(update, bannerUnavailable:true)
++                guard self.leftApp, self.alertID == id else { return }
++                self.unreadUpdate = update
+             }
+         }
+     }
+@@ -213,11 +191,8 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         noteExpiry = nil
+         note = nil
+     }
+-    private(set) var issue: ControlIssue? {
+-        didSet { activity.setIssue(issue) }
+-    }
++    private(set) var issue: ControlIssue?
+     private(set) var inputs = 0
+-    @ObservationIgnored private let activity = SessionActivity()
+     private var run: Task<Void,Never>?
+     private var pump: Task<Void,Never>?
+     private var feedbackPump: Task<Void,Never>?
+@@ -323,8 +298,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         diagnostics.sharing(true)
+         acceptingNotesSince = ProcessInfo.processInfo.systemUptime
+         issue = nil
+-        activity.ensureActive()
+-        activity.update(.ready)
+         monitorAudio()
+     }
+ 
+@@ -378,7 +351,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                     if !audioReady {
+                         diagnostics.firstSound()
+                         audioReady = true
+-                        if note == nil { activity.update(.sharing) }
+                         quietInput = false
+                         message = "What would you like to do?"
+                     }
+@@ -455,7 +427,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         diagnostics.sharing(false)
+         clearNotes()
+         issue = nil
+-        activity.update(.paused)
+         message = "Your screen and microphone are off."
+     }
+ 
+@@ -463,7 +434,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         guard active, leftApp != value else { return }
+         cancelContact()
+         leftApp = value
+-        activity.setBackgrounded(value)
+         guard connected else {
+             if value { stop("Connection interrupted. Tap Start session again and keep SkyPhone open.", .setupInterrupted) }
+             return
+@@ -495,7 +465,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         }
+         clearSessionNotification()
+         unreadUpdate = nil
+-        activity.end(issue:failureIssue)
+         issue = nil
+         diagnostics.finish(end)
+         SkyPhoneAnalytics.endSession(end,connected:connected,firstActionAccepted:recordedFirstPhoneAction,
+@@ -595,7 +564,7 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+                 if let proxyError = error as? TrojanFailure {
+                     stop(proxyError.localizedDescription, failure)
+                 } else if ChatGPTReachability.isNetworkFailure(error) {
+-                    stop("Couldn’t reach ChatGPT. Check your connection. SkyPhone’s local VPN may replace another VPN. Try a network where ChatGPT works without one.", failure)
++                    stop("Couldn’t reach ChatGPT. Check your connection. Check Automatic proxy and the external tunnel.", failure)
+                 } else { stop(error.localizedDescription, failure) }
+             }
+         }
+@@ -663,8 +632,6 @@ private final class Events: NSObject, RTCDataChannelDelegate {
+         let parameters = screen.sender.parameters
+         parameters.degradationPreference = NSNumber(value:RTCDegradationPreference.maintainResolution.rawValue)
+         screen.sender.parameters = parameters
+-        activity.setBackgrounded(leftApp)
+-        activity.start()
+         model.clearVPNWarning()
+         diagnostics.connected()
+         connected = true
+diff --git a/Examples/CellUseDemo/GlideReconnect.swift b/Examples/CellUseDemo/GlideReconnect.swift
+index 78a03b0afac4277c1fb98389b6505d79f2500ea4..406cda74c8830ba820970602e66f96ebdbdb3b48 100644
+--- a/Examples/CellUseDemo/GlideReconnect.swift
++++ b/Examples/CellUseDemo/GlideReconnect.swift
+@@ -2,7 +2,6 @@ import Foundation
+ import DeviceHubFFI
+ import DeviceHubCore
+ import DeviceHubMedia
+-import NetworkExtension
+ 
+ struct DDIDownloadFailure: Decodable {
+     let file, mirror, error: String
+@@ -19,7 +18,7 @@ enum DiscoveryIssue: String, Error {
+ 
+     var guidance: String {
+         switch self {
+-        case .vpnDisconnected: "SkyPhone’s VPN disconnected. Pause any other VPN, then try again to reconnect SkyPhone."
++        case .vpnDisconnected: "The external tunnel disconnected. Reconnect it in the original SkyPhone or LocalDevVPN, then try again."
+         case .localNetworkDenied: "Allow Local Network for SkyPhone in Settings, then return and try again."
+         case .verificationRejected: "Your iPhone rejected the saved pairing. Pair again with a new code."
+         case .verificationFailed: "SkyPhone found your iPhone but couldn’t verify the connection. Keep it unlocked with Wi-Fi on and try again."
+@@ -40,7 +39,7 @@ enum PhoneCheck: String {
+     var recovery: String {
+         switch self {
+         case .discovery, .connection:
+-            "Keep Wi-Fi on, check Local Network access in Settings and make sure SkyPhone’s VPN is connected."
++            "Keep Wi-Fi on, check Local Network access in Settings and make sure the external tunnel is connected."
+         case .firstFrame, .freshFrame:
+             "Unlock your iPhone and keep SkyPhone open. If the screen still doesn’t update, restart your iPhone."
+         case .touch, .controls:
+@@ -312,7 +311,7 @@ enum PreparationStep: UInt8 {
+                 // vault and absolute deadline. Never retry an auth rejection.
+                 guard savedPairing, !preparingImage, retrySnapshot == nil,
+                       lastCheck == .firstFrame, lastFailure == .secureConnectionFailed,
+-                      !backgrounded, localConnection.status == .connected else {
++                      !backgrounded, externalRouteReady else {
+                     throw GlideReconnectError.unavailable
+                 }
+                 if !closing {
+@@ -341,7 +340,7 @@ enum PreparationStep: UInt8 {
+         outcome = .timeout
+         if !requested {
+             if probe.denied { throw blocked(.localNetworkDenied) }
+-            if localConnection.status != .connected { throw blocked(.vpnDisconnected) }
++            if !externalRouteReady { throw blocked(.vpnDisconnected) }
+             if verifiedAttempt { throw blocked(.verificationFailed) }
+             throw blocked(discoveryActive ? .noResponse : .browserStopped)
+         }
+diff --git a/Examples/CellUseDemo/LabCellularPanel.swift b/Examples/CellUseDemo/LabCellularPanel.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..16690271def5566481ed8dff6e859be72b40b22a
+--- /dev/null
++++ b/Examples/CellUseDemo/LabCellularPanel.swift
+@@ -0,0 +1,89 @@
++import SwiftUI
++
++enum LabCellularStep: Equatable {
++    case idle, instructions, connecting, restoreData, checking, verified, sharing
++
++    var title: String {
++        switch self {
++        case .idle: return ""
++        case .instructions: return "先连接本机"
++        case .connecting: return "正在连接本机"
++        case .restoreData: return "请恢复蜂窝数据"
++        case .checking: return "正在检查原连接"
++        case .verified: return "已收到新画面"
++        case .sharing: return "正在确认画面"
++        }
++    }
++
++    var detail: String {
++        switch self {
++        case .idle: return ""
++        case .instructions:
++            return "保持原版 SkyPhone 的 VPN 已连接，Wi-Fi 不加入网络。从控制中心暂时关闭蜂窝数据，回到这里再点下方按钮。\n\n接下来会在本机采集屏幕，暂不共享，也不开启麦克风。"
++        case .connecting:
++            return "请保持手机解锁、竖屏，并留在此页面。"
++        case .restoreData:
++            return "已建立本机连接。请在控制中心打开蜂窝数据，等 4G 或 5G 出现后返回。请在建立连接后 60 秒内完成操作。"
++        case .checking:
++            return "正在等待原会话的新画面，并检查触控是否就绪。"
++        case .verified:
++            return "本机连接仍在。请确认状态栏显示 4G 或 5G。\n\n开始语音将向 OpenAI 共享麦克风和整个屏幕，包括可见通知。只测试连接可点下方结束。"
++        case .sharing:
++            return "正在再次检查本机连接，请保持 Lab 在前台。"
++        }
++    }
++
++    var action: String? {
++        switch self {
++        case .instructions: return "已关闭蜂窝数据，连接本机"
++        case .restoreData: return "已恢复数据，检查连接"
++        case .verified: return "开始语音并共享屏幕"
++        default: return nil
++        }
++    }
++}
++
++enum LabCellularError: Error {
++    case lost, expired, route, noFrame, input, stale
++
++    var message: String {
++        switch self {
++        case .lost: return "本机会话中断。请确认蜂窝数据已恢复。"
++        case .expired: return "等待超过 60 秒，已停止本机采集。请确认蜂窝数据已恢复。"
++        case .route: return "切换网络后找不到本地路由。请检查原版 VPN 是否仍连接。"
++        case .noFrame: return "原会话还在，但 5 秒内没有收到新画面。"
++        case .input: return "收到了新画面，但触控通道尚未就绪。"
++        case .stale: return "画面或控制状态未就绪。请保持手机解锁并竖屏。"
++        }
++    }
++}
++
++struct LabCellularPanel: View {
++    let step: LabCellularStep
++    let advance: () -> Void
++    let cancel: () -> Void
++
++    var body: some View {
++        ScrollView {
++            VStack(spacing: 22) {
++                Text("Lab 110 · 蜂窝网络实验").font(.subheadline).foregroundStyle(.secondary)
++                Image(systemName: "antenna.radiowaves.left.and.right")
++                    .font(.system(size: 38)).foregroundStyle(.blue).accessibilityHidden(true)
++                Text(step.title).font(.title.bold())
++                Text(step.detail).font(.body).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
++                if let action = step.action {
++                    Button(action, action: advance).buttonStyle(.borderedProminent).controlSize(.large)
++                } else {
++                    ProgressView()
++                }
++                Button(step == .verified ? "结束本机测试" : "取消", action: cancel)
++                    .frame(minHeight: 44)
++            }
++            .frame(maxWidth: 370)
++            .padding(24)
++            .frame(maxWidth: .infinity)
++        }
++        .frame(maxWidth: .infinity, maxHeight: .infinity)
++        .background(Color(uiColor: .systemBackground).ignoresSafeArea())
++    }
++}
+diff --git a/Examples/CellUseDemo/LabRoute.swift b/Examples/CellUseDemo/LabRoute.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..278601860d4145b17f337a2929eefd034102f285
+--- /dev/null
++++ b/Examples/CellUseDemo/LabRoute.swift
+@@ -0,0 +1,43 @@
++import PhoneProbeCore
++import SwiftUI
++
++// Read only the route to the developer service. No VPN-management APIs.
++enum LabRoute {
++    static let peer = "10.7.0.1"
++    static let source = "10.7.1.1"
++
++    static func check(_ route: ConnectionRoute) -> VPNRouteStatus {
++        guard route.mode == .localVPN || route.mode == .vpnAdvertisedPort,
++              route.peerHost == peer else { return .unavailable }
++        return VPNRouteCheck.status(for: route, expectedSource: source)
++    }
++
++    static var status: VPNRouteStatus {
++        guard let route = try? ConnectionRoute(mode: .localVPN, peer: peer) else { return .unavailable }
++        return check(route)
++    }
++}
++
++struct LabRouteStatus: View {
++    @Environment(\.scenePhase) private var phase
++    @State private var status = VPNRouteStatus.unavailable
++    private var message: String {
++        switch status {
++        case .tunnel: "Local route found. Keep the VPN connected. Start voice sessions in SkyPhone Lab only."
++        case .localAddress: "Device IP is on this interface. Check for swapped tunnel addresses."
++        default: "Local route missing. This build checks the route only. Connect the VPN in the original SkyPhone or LocalDevVPN, then return to SkyPhone Lab."
++        }
++    }
++    var body: some View {
++        VStack(alignment: .leading, spacing: 8) {
++            Label(message, systemImage: status == .tunnel ? "checkmark.circle" : "network.slash")
++                .font(.subheadline)
++            Button("Check local route") { status = LabRoute.status }
++                .buttonStyle(.borderless)
++        }
++        .onAppear { status = LabRoute.status }
++        .onChange(of: phase) { _, next in
++            if next == .active { status = LabRoute.status }
++        }
++    }
++}
+diff --git a/Examples/CellUseDemo/PhoneProbeApp.swift b/Examples/CellUseDemo/PhoneProbeApp.swift
+index 4cb0e8ae35bf0d84989b3e763c9bf82f266fd139..c53e666c04cbc70ea3191498a7d34c04ab3515ca 100644
+--- a/Examples/CellUseDemo/PhoneProbeApp.swift
++++ b/Examples/CellUseDemo/PhoneProbeApp.swift
+@@ -5,7 +5,6 @@ import UIKit
+ @main
+ struct PhoneProbeApp: App {
+     init() {
+-        SessionActivity.clearPreviousSessions()
+         ContinuedWork.shared.prepareConfiguration()
+     }
+     var body: some Scene {
+diff --git a/Examples/CellUseDemo/PhoneSetup.swift b/Examples/CellUseDemo/PhoneSetup.swift
+index c0ce5227ac6503e92cc49f1b007eeb95c3cd6678..f12cfcdc3f1226cc97cbcd54c4c209ebe1aceee1 100644
+--- a/Examples/CellUseDemo/PhoneSetup.swift
++++ b/Examples/CellUseDemo/PhoneSetup.swift
+@@ -2,7 +2,6 @@ import DeviceHubMedia
+ import SwiftUI
+ import DeviceHubClient
+ import DeviceHubCore
+-import NetworkExtension
+ import Network
+ import UIKit
+ import UserNotifications
+@@ -157,7 +156,7 @@ struct PhoneSetup: View {
+     private var setupReport: String {
+         let device = UIDevice.current
+         let build = Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "unknown"
+-        let vpn = model.localConnection.status == .connected ? "connected" : "not connected"
++        let vpn = model.externalRouteReady ? "connected" : "not connected"
+         let network = (stage == .reveal && discoveryStatus == .denied) || model.lastFailure == .localNetworkDenied ? "denied" : "unknown"
+         return [
+             "SkyPhone \(build), \(device.model), \(device.systemName) \(device.systemVersion)",
+@@ -223,14 +222,14 @@ struct PhoneSetup: View {
+                     dismiss()
+                 }
+             }
+-            if !busy && (model.hasSession || !model.devices.isEmpty || model.localConnection.status == .connected) {
++            if !busy && (model.hasSession || !model.devices.isEmpty || model.externalRouteReady) {
+                 ToolbarItem(placement:.primaryAction) {
+                     Menu {
+                         if model.hasSession || model.agentRun != nil {
+                             Button("Other controls",systemImage:"slider.horizontal.3") { tools = true }
+                         }
+-                        if model.hasSession || model.localConnection.status == .connected {
+-                            Button("Disconnect",systemImage:"power",role:.destructive) { disconnect() }
++                        if model.hasSession || model.discoveryActive {
++                            Button("End Lab connection",systemImage:"power",role:.destructive) { disconnect() }
+                         }
+                         if !model.devices.isEmpty {
+                             Button("Pair again",systemImage:"arrow.clockwise") { journey.record(.recovery(.pairAgain)); begin(forcePair:true) }
+@@ -261,7 +260,7 @@ struct PhoneSetup: View {
+             guard stage == .welcome else { return }
+             guard !modeDisabled else { return }
+             if model.phoneReady { journey.record(.step(.ready)); stage = .ready }
+-            else if model.localConnection.status == .connected && model.initialized && !model.hasSession {
++            else if model.externalRouteReady && model.initialized && !model.hasSession {
+                 if model.devices.isEmpty { showUnpairedSetup() }
+                 else if model.devices.count > 1 || (UserDefaults.standard.string(forKey:"glide.lastPhone").map { saved in
+                     !model.devices.contains { $0.id.rawValue == saved }
+@@ -323,7 +322,8 @@ struct PhoneSetup: View {
+             developerModeInstructions
+         case .welcome, .starting:
+             VStack(spacing:18) {
+-                item("shield","VPN configuration","Tap Allow for local phone control. SkyPhone can replace your current VPN. If you need it for ChatGPT, live sessions may fail. Use a network where ChatGPT works without another VPN. Other internet traffic stays outside SkyPhone.")
++                item("shield","External local tunnel","Keep the original SkyPhone VPN connected, or start LocalDevVPN with Device IP 10.7.0.1 and Tunnel IP 10.7.1.1. Return here without starting a second voice session.")
++                LabRouteStatus()
+                 item("network","Local network","Tap Allow so SkyPhone can find this iPhone.")
+             }.card()
+         case .reveal where discoveryStatus == .denied:
+@@ -337,7 +337,7 @@ struct PhoneSetup: View {
+         case .expired:
+             VStack(alignment:.leading,spacing:14) {
+                 item("1.circle.fill","Get a new code","Tap the button below and wait for your new six-digit code.")
+-                item("2.circle.fill","Return to Settings","Tap “Pair with SkyPhone” again. Use the new code only when asked for a pairing code.")
++                item("2.circle.fill","Return to Settings","Tap “Pair with SkyPhone Lab” again. Use the new code only when asked for a pairing code.")
+             }.card()
+         case .pair, .pairing:
+             if let code = model.pairingCode, stage == .pairing {
+@@ -354,10 +354,10 @@ struct PhoneSetup: View {
+                         Text("Settings connected. Return here when pairing is complete.")
+                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                     } else if handoff.offerHelp && waitingForPeer {
+-                        Text("Still waiting for Settings. Reopen Developer Mode and tap “Pair with SkyPhone”. If SkyPhone isn’t listed, restart pairing below for a new code.")
++                        Text("Still waiting for Settings. Reopen Developer Mode and tap “Pair with SkyPhone Lab”. If SkyPhone isn’t listed, restart pairing below for a new code.")
+                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                     } else if refreshedCode {
+-                        Text("In Settings, select “Pair with SkyPhone” again.")
++                        Text("In Settings, select “Pair with SkyPhone Lab” again.")
+                             .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                     }
+                 }.card()
+@@ -366,7 +366,7 @@ struct PhoneSetup: View {
+                 VStack(alignment:.leading,spacing:16) {
+                     item("1.circle.fill","Get Settings ready","Open Settings → Privacy & Security → Developer Mode, then come back here.")
+                     Divider()
+-                    item("2.circle.fill","Start pairing","Remember the six digits. Switch back to Settings and tap “Pair with SkyPhone”.")
++                    item("2.circle.fill","Start pairing","Remember the six digits. Switch back to Settings and tap “Pair with SkyPhone Lab”.")
+                 }.card()
+                 Label {
+                     Text("“Enter Passcode” means your usual \(deviceName) unlock passcode.").font(.subheadline.weight(.medium)).fixedSize(horizontal:false,vertical:true)
+@@ -377,7 +377,7 @@ struct PhoneSetup: View {
+                     .font(.subheadline.weight(.medium)).tint(.secondary).frame(minHeight:44)
+             } else if model.pairingCode != nil {
+                 VStack(alignment:.leading,spacing:12) {
+-                    item("gearshape.fill","Switch to Settings now","In Developer Mode, tap “Pair with SkyPhone”.")
++                    item("gearshape.fill","Switch to Settings now","In Developer Mode, tap “Pair with SkyPhone Lab”.")
+                     Button("Developer Mode missing?") { retryDiscovery(.pairingModeMissing) }
+                         .font(.subheadline.weight(.semibold))
+                         .frame(minHeight:44).padding(.leading,38)
+@@ -682,7 +682,7 @@ struct PhoneSetup: View {
+             begin()
+         } else {
+             completedModeStep = true
+-            if (simulatedVPN || model.localConnection.status == .connected) && model.initialized && model.devices.isEmpty {
++            if (simulatedVPN || model.externalRouteReady) && model.initialized && model.devices.isEmpty {
+                 showUnpairedSetup()
+             } else {
+                 // Recheck the tunnel if Settings interrupted the connection.
+@@ -706,7 +706,6 @@ struct PhoneSetup: View {
+     private func disconnect() {
+         work?.cancel()
+         model.clearVPNWarning()
+-        model.localConnection.disconnect()
+         stage = .welcome
+         work = Task { await model.stop() }
+     }
+@@ -739,7 +738,7 @@ struct PhoneSetup: View {
+                 if !simulatedVPN { try await model.connectLocalVPN() }
+             }
+             catch {
+-                if !Task.isCancelled { journey.record(.blocked(.vpnFailed)); fail("Allow SkyPhone to add a VPN configuration. If another VPN is active, pause it first.") }
++                if !Task.isCancelled { journey.record(.blocked(.vpnFailed)); fail("The external route is missing. Reconnect the original SkyPhone VPN or LocalDevVPN, then retry.") }
+                 return
+             }
+             guard !Task.isCancelled else { return }
+diff --git a/Examples/CellUseDemo/ProbeModel.swift b/Examples/CellUseDemo/ProbeModel.swift
+index 91a0a362a02bd3501b775a5427ec2be6bc859a3b..64994badd6758f425fa089713a9f938c97d890d5 100644
+--- a/Examples/CellUseDemo/ProbeModel.swift
++++ b/Examples/CellUseDemo/ProbeModel.swift
+@@ -1,4 +1,3 @@
+-import CellUseTunnel
+ import DeviceHubClient
+ import DeviceHubCore
+ import DeviceHubDiagnostics
+@@ -7,7 +6,6 @@ import DeviceHubMedia
+ import DeviceHubPersistence
+ import DeviceHubTransport
+ import Foundation
+-import NetworkExtension
+ import Network
+ import Observation
+ import PhoneProbeCore
+@@ -36,31 +34,34 @@ import Vision
+ 
+ @MainActor @Observable
+ final class ProbeModel {
+-    @ObservationIgnored let localConnection = CellUseTunnelController(
+-        providerBundleIdentifier: (Bundle.main.bundleIdentifier ?? "com.example.skydive") + ".tunnel")
++    // The other app owns the VPN. Never load or modify its configuration.
++    var externalRouteReady: Bool { LabRoute.status == .tunnel }
+     private(set) var possibleVPNConflict = false
+     private(set) var checkingVPN = false
+     @ObservationIgnored private var connectivityCheck: Task<Void,Never>?
++    @ObservationIgnored private var preparingOffline = false
++
++    // Skip the optional internet check during the intentionally offline step.
++    // The local route, pairing, input and frame checks remain mandatory.
++    func prepareOfflineControl() async throws {
++        guard !preparingOffline, canChangePort else { throw GlideReconnectError.busy }
++        preparingOffline = true
++        defer { preparingOffline = false }
++        try await restorePhone()
++    }
+ 
+     func connectLocalVPN() async throws {
+-        if localConnection.status == .connected {
+-            try await localConnection.connect(displayName:"SkyPhone")
+-            return
+-        }
+         clearVPNWarning()
+-        // Run alongside profile setup. Ignore a baseline that finishes after the
+-        // tunnel starts, and never delay pairing or session startup for the probe.
+-        let baseline = Task {
+-            let result = await ChatGPTReachability.check()
+-            return localConnection.status == .connected ? .unknown : result
++        // Allow the routing table to settle when returning from the tunnel app.
++        for _ in 0..<10 {
++            try Task.checkCancellation()
++            if externalRouteReady {
++                if !preparingOffline { checkVPNReachability() }
++                return
++            }
++            try await Task.sleep(for: .milliseconds(200))
+         }
+-        defer { baseline.cancel() }
+-        try await localConnection.connect(displayName:"SkyPhone")
+-        try Task.checkCancellation()
+-        baseline.cancel()
+-        guard await baseline.value == .reachable else { return }
+-        try Task.checkCancellation()
+-        checkVPNReachability()
++        throw GlideReconnectError.tunnel
+     }
+ 
+     func checkVPNReachability() {
+@@ -70,8 +71,7 @@ final class ProbeModel {
+             let after = await ChatGPTReachability.check()
+             guard let self, !Task.isCancelled else { return }
+             checkingVPN = false
+-            possibleVPNConflict = localConnection.status == .connected &&
+-                ChatGPTReachability.possibleConflict(before:.reachable, after:after)
++            possibleVPNConflict = externalRouteReady && after == .unreachable
+         }
+     }
+ 
+@@ -108,6 +108,10 @@ final class ProbeModel {
+     @ObservationIgnored var liveFrameSignal: AsyncStream<Void>.Continuation?
+     private(set) var latestFrame: RemoteDisplayFrame?
+     private(set) var receivedFrameCount = 0
++    var controlGeneration: UUID { evidence.generation }
++    func hasNewControlFrame(after baseline: Int) -> Bool {
++        receivedFrameCount > baseline && readyToStream
++    }
+     private(set) var lastSelfTapBlocker: String?
+     private(set) var targetVisibleAtLastAttempt: Bool?
+     private(set) var targetGeometryStatus: ProbeTargetGeometry.Status?
+@@ -297,8 +301,13 @@ final class ProbeModel {
+         (!extendedRun || (continuedWork.running && ProcessInfo.processInfo.systemUptime - runStartedAt <= 25))
+     }
+ 
+-    var routeMode: ConnectionRoute.Mode = .localVPN
+-    var vpnPeer = "10.7.0.1"
++    private(set) var routeMode: ConnectionRoute.Mode = .localVPN
++    private let vpnPeer = LabRoute.peer
++    var useDiscoveredPort: Bool { routeMode == .vpnAdvertisedPort }
++    var canChangePort: Bool {
++        !applyingRoute && !pairing && !connecting && !closing && !hasSession &&
++        !testing && !continuedWork.pending && agentRun?.active != true
++    }
+     private(set) var routeSnapshot = RouteDiagnostics.Snapshot(mode: .localVPN)
+     private(set) var routeMessage = "Enable LocalDevVPN, then keep Wi-Fi on for discovery."
+     private(set) var applyingRoute = false
+@@ -379,9 +388,9 @@ final class ProbeModel {
+     }
+ 
+     func prepare() async {
+-        guard !initialized else { return }
+-        routeMode = .localVPN
+-        vpnPeer = TunnelConfiguration.standard.deviceAddress
++        guard !initialized, !applyingRoute else { return }
++        applyingRoute = true
++        defer { applyingRoute = false }
+         await configureClient()
+     }
+ 
+@@ -416,9 +425,9 @@ final class ProbeModel {
+             // Use only the screenshot service. Starting the display stream
+             // coincided with loss of microphone input across apps on iOS.
+             let native = RoutedNativeClient.wrap(try NativeSessionClient.deviceHubLive(probeScreenshots: true),
+-                route: route, diagnostics: routeRecorder)
++                route: route, diagnostics: routeRecorder, check: LabRoute.check)
+             let configuration = try DeviceHubTransportConfiguration(
+-                controllerDisplayName: "SkyPhone", controllerModel: "Mac17,7",
++                controllerDisplayName: "SkyPhone Lab", controllerModel: "Mac17,7",
+                 remoteTargetPolicy: .authenticatedDevices)
+             let vault = pairingVault
+             let makeClient = {
+@@ -429,7 +438,7 @@ final class ProbeModel {
+             client = makeClient()
+             devices = try await client!.pairedDevices()
+             initialized = true
+-            message = "Keep LocalDevVPN enabled. Your saved pairing will be verified through the selected route."
++            message = "Keep the external tunnel enabled. Your saved pairing will be verified through the selected route."
+             await refreshRouteDiagnostics()
+             startDiscovery()
+         } catch {
+@@ -437,26 +446,43 @@ final class ProbeModel {
+         }
+     }
+ 
+-    func applyRoute() async {
+-        guard !pairing, !connecting, !closing, !hasSession, !applyingRoute else { return }
+-        guard (try? ConnectionRoute(mode: routeMode, peer: vpnPeer)) != nil else {
+-            routeMessage = "Enter the private IPv4 Device IP from LocalDevVPN, optionally ending in /32."
+-            return
+-        }
++    // Explicit A/B test. Keep the selection for this process only and replace
++    // discovery and the session factory together, using the existing pairing vault.
++    func selectPort(discovered: Bool) async {
++        guard canChangePort, useDiscoveredPort != discovered else { return }
+         applyingRoute = true
+         defer { applyingRoute = false }
++        if !initialized {
++            routeMode = discovered ? .vpnAdvertisedPort : .localVPN
++            return
++        }
++        discoveryStoppedByUser = true
+         await availability.stop()
++        discoveryActive = false
+         client = nil
++        freshClient = nil
++        routeDiagnostics = nil
++        devices = []
+         initialized = false
++        routeMode = discovered ? .vpnAdvertisedPort : .localVPN
+         discoveryStarts = 0
+         discoverySnapshots = 0
+         transportEvents = []
+-        newRun()
+-        UserDefaults.standard.set(routeMode.rawValue, forKey: "probe.routeMode")
+-        UserDefaults.standard.set(vpnPeer, forKey: "probe.vpnPeer")
+         await configureClient()
+     }
+ 
++    func checkMarker() async -> (RouteDiagnostics?, Int) {
++        let recorder = routeDiagnostics
++        return (recorder, await recorder?.currentSequence() ?? 0)
++    }
++
++    func localCheckDetails(since marker: (RouteDiagnostics?, Int)) async -> String {
++        let mode = useDiscoveredPort ? "Bonjour" : "Fixed"
++        guard let recorder = routeDiagnostics else { return mode }
++        let mark = recorder === marker.0 ? marker.1 : 0
++        return await recorder.checkSummary(after: mark)
++    }
++
+     func refreshRouteDiagnostics() async {
+         guard let routeDiagnostics else { return }
+         let snapshot = await routeDiagnostics.snapshot()
+@@ -1177,7 +1203,7 @@ final class ProbeModel {
+     private func showPairingNotification(_ code: String) async {
+         guard notificationsAvailable else { return }
+         let content = UNMutableNotificationContent()
+-        content.interruptionLevel = .timeSensitive
++        content.interruptionLevel = .active
+         let deviceName = UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone"
+         content.title = "Pairing only · \(code)"
+         content.body = "“Enter Passcode” means the passcode you use to unlock your \(deviceName)."
+diff --git a/Examples/CellUseDemo/ReviewerDemo.swift b/Examples/CellUseDemo/ReviewerDemo.swift
+index 47503b6f012c14b07fc21e89908c86751a20780a..69c5ec94aa9655ce4d0e283213c6d9e37ec16461 100644
+--- a/Examples/CellUseDemo/ReviewerDemo.swift
++++ b/Examples/CellUseDemo/ReviewerDemo.swift
+@@ -50,9 +50,8 @@ struct ReviewerDemo: View {
+         guard !stopping else { return }
+         stopping = true
+         Task {
+-            if model.initialized || model.hasSession || model.localConnection.status == .connected {
++            if model.initialized || model.hasSession || model.externalRouteReady {
+                 await model.stop()
+-                model.localConnection.disconnect()
+             }
+             dismiss()
+         }
+diff --git a/Examples/CellUseDemo/SessionActivity.swift b/Examples/CellUseDemo/SessionActivity.swift
+index 36bcef34394263d00a1f1518efbbe43b4c092b4c..4f54da576f5b720f0f252e81a6f224b79a7be0db 100644
+--- a/Examples/CellUseDemo/SessionActivity.swift
++++ b/Examples/CellUseDemo/SessionActivity.swift
+@@ -1,259 +1,10 @@
+-@preconcurrency import ActivityKit
+-import Foundation
+-
+-@MainActor final class SessionActivity {
+-    private var current: Activity<SkydiveAttributes>?
+-    private var state = SkydiveAttributes.ContentState()
+-    private var dispatch = IslandDispatchState()
+-    private var sessionActive = false
+-    private var stateObserver: Task<Void, Never>?
+-    private var startRetry: Task<Void, Never>?
+-    private var pending: Task<Void, Never>?
+-
+-    static func clearPreviousSessions() {
+-        for activity in Activity<SkydiveAttributes>.activities {
+-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+-        }
+-    }
+-
++enum SessionActivity {
+     static func alertTitle(for kind: SessionNote.Kind) -> String {
+         switch kind {
+-        case .reply: return "SkyPhone"
+-        case .done: return "SkyPhone · Done"
+-        case .help: return "SkyPhone needs help"
+-        case .progress: return "SkyPhone"
+-        }
+-    }
+-
+-    private static func alertConfiguration(for note: SessionNote) -> AlertConfiguration {
+-        let title = alertTitle(for: note.kind)
+-        return AlertConfiguration(title: "\(title)", body: "\(note.text)", sound: .default)
+-    }
+-
+-    private static func relevanceScore(for state: SkydiveAttributes.ContentState) -> Double {
+-        if state.feedbackNote?.needsAlert == true { return 100 }
+-        if state.issue != nil { return 80 }
+-        return state.sharingActive ? 60 : 20
+-    }
+-
+-    private static func isLive(_ activity: Activity<SkydiveAttributes>?) -> Bool {
+-        guard let activity else { return false }
+-        return activity.activityState == .active || activity.activityState == .stale
+-    }
+-
+-    func setBackgrounded(_ value: Bool) {
+-        dispatch.setBackgrounded(value)
+-        if !value && sessionActive {
+-            ensureActive()
+-        }
+-    }
+-
+-    func start() {
+-        sessionActive = true
+-        startRetry?.cancel()
+-        startRetry = nil
+-        if Self.isLive(current) { return }
+-        detachDeadActivity()
+-        state = .init()
+-        dispatch.clearAlertState()
+-        if !requestActivity() {
+-            scheduleStartRetry()
+-        }
+-    }
+-
+-    func ensureActive() {
+-        guard sessionActive else { return }
+-        if Self.isLive(current) { return }
+-        detachDeadActivity()
+-        requestActivity()
+-    }
+-
+-    @discardableResult
+-    private func requestActivity() -> Bool {
+-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+-        // End any lingering activities from a previous session before requesting a fresh one.
+-        let stale = Activity<SkydiveAttributes>.activities
+-        for old in stale {
+-            Task { await old.end(nil, dismissalPolicy: .immediate) }
+-        }
+-        let content = ActivityContent(
+-            state: state,
+-            staleDate: nil,
+-            relevanceScore: Self.relevanceScore(for: state)
+-        )
+-        guard let created = try? Activity.request(
+-            attributes: SkydiveAttributes(),
+-            content: content,
+-            pushType: nil
+-        ) else { return false }
+-        current = created
+-        observeState(of: created)
+-        return true
+-    }
+-
+-    private func observeState(of activity: Activity<SkydiveAttributes>) {
+-        stateObserver?.cancel()
+-        stateObserver = Task { [weak self] in
+-            for await activityState in activity.activityStateUpdates {
+-                guard !Task.isCancelled, let self, self.current === activity else { return }
+-                if activityState == .dismissed || activityState == .ended {
+-                    self.detachDeadActivity()
+-                    return
+-                }
+-            }
+-        }
+-    }
+-
+-    private func detachDeadActivity() {
+-        stateObserver?.cancel()
+-        stateObserver = nil
+-        current = nil
+-        pending?.cancel()
+-        pending = nil
+-        dispatch.resetSession()
+-    }
+-
+-    private func scheduleStartRetry() {
+-        startRetry?.cancel()
+-        startRetry = Task { [weak self] in
+-            for delayMs in [150, 500] {
+-                do { try await Task.sleep(for: .milliseconds(delayMs), clock: .continuous) } catch { return }
+-                guard !Task.isCancelled, let self, self.sessionActive, !Self.isLive(self.current) else { return }
+-                if self.requestActivity() {
+-                    return
+-                }
+-            }
+-        }
+-    }
+-
+-    func setMissedUpdate(_ missed: Bool) {
+-        guard state.hasUnreadUpdate != missed else { return }
+-        state.hasUnreadUpdate = missed
+-        publish()
+-    }
+-
+-    func update(_ phase: SkydiveAttributes.Phase) {
+-        guard phase != state.phase else { return }
+-        let wasAlert = state.feedbackNote?.needsAlert == true
+-        state.phase = phase
+-        if !phase.sharingActive {
+-            dispatch.clearAlertState()
+-            state.issue = nil
+-        } else if wasAlert {
+-            dispatch.clearAlertState()
+-        }
+-        publish()
+-    }
+-
+-    func setIssue(_ issue: ControlIssue?) {
+-        guard state.issue != issue else { return }
+-        state.issue = issue
+-        guard Self.isLive(current) else { return }
+-        publish()
+-    }
+-
+-    // Preempt any in-flight progress update so the reply alert hits
+-    // ActivityKit immediately with top relevance and no clobbering follow-up.
+-    func requestReply(_ note: SessionNote) -> Bool {
+-        if !Self.isLive(current) {
+-            ensureActive()
+-        }
+-        guard let current, Self.isLive(current) else { return false }
+-        state.phase = .feedback(note)
+-        let now = ProcessInfo.processInfo.systemUptime
+-        let plan = dispatch.enqueueReply(note, now: now)
+-        if plan.preemptNonAlert {
+-            pending?.cancel()
+-            pending = nil
+-        }
+-        if plan.startLoop {
+-            startPublishLoop(for: current, generation: plan.generation, urgent: true)
+-        }
+-        return true
+-    }
+-
+-    private func publish() {
+-        guard let current, Self.isLive(current) else { return }
+-        let plan = dispatch.scheduleNonAlert()
+-        guard plan.startLoop else { return }
+-        startPublishLoop(for: current, generation: plan.generation, urgent: false)
+-    }
+-
+-    private func startPublishLoop(
+-        for current: Activity<SkydiveAttributes>,
+-        generation: UInt64,
+-        urgent: Bool
+-    ) {
+-        let priority: TaskPriority = urgent ? .userInitiated : .medium
+-        pending = Task(priority: priority) { [weak self] in
+-            guard let self else { return }
+-            while !Task.isCancelled, self.current === current, self.dispatch.generation == generation {
+-                let nextReply = self.dispatch.takeNextReply()
+-                let alert: AlertConfiguration?
+-                let sent: SkydiveAttributes.ContentState
+-                let score: Double
+-                if let nextReply {
+-                    var replyState = self.state
+-                    replyState.phase = .feedback(nextReply)
+-                    if self.dispatch.pendingReply == nil {
+-                        self.state = replyState
+-                    }
+-                    sent = replyState
+-                    score = 100
+-                    alert = Self.alertConfiguration(for: nextReply)
+-                } else {
+-                    sent = self.state
+-                    score = Self.relevanceScore(for: sent)
+-                    alert = nil
+-                }
+-                await current.update(
+-                    ActivityContent(state: sent, staleDate: nil, relevanceScore: score),
+-                    alertConfiguration: alert
+-                )
+-                guard !Task.isCancelled, self.current === current, self.dispatch.generation == generation else { return }
+-                if nextReply != nil {
+-                    self.dispatch.didFinishAlert(now: ProcessInfo.processInfo.systemUptime)
+-                }
+-                if self.dispatch.pendingReply == nil {
+-                    if self.state == sent { break }
+-                }
+-            }
+-            if self.current === current, self.dispatch.generation == generation {
+-                self.dispatch.finishLoop(generation: generation)
+-                self.pending = nil
+-            }
+-        }
+-    }
+-
+-    func end(issue: ControlIssue? = nil) {
+-        sessionActive = false
+-        startRetry?.cancel()
+-        startRetry = nil
+-        stateObserver?.cancel()
+-        stateObserver = nil
+-        let wasAlert = dispatch.pendingIsAlert
+-        dispatch.resetSession()
+-        guard let current else {
+-            pending?.cancel()
+-            pending = nil
+-            return
+-        }
+-        self.current = nil
+-        let previous = pending
+-        pending = nil
+-        if !wasAlert { previous?.cancel() }
+-        Task {
+-            await previous?.value
+-            if let issue {
+-                var final = SkydiveAttributes.ContentState(phase: .paused)
+-                final.issue = issue
+-                await current.end(
+-                    ActivityContent(state: final, staleDate: nil, relevanceScore: 80),
+-                    dismissalPolicy: .after(Date().addingTimeInterval(15))
+-                )
+-            } else {
+-                await current.end(nil, dismissalPolicy: .immediate)
+-            }
++        case .reply: return "SkyPhone Lab"
++        case .done: return "SkyPhone Lab · Done"
++        case .help: return "SkyPhone Lab needs help"
++        case .progress: return "SkyPhone Lab"
+         }
+     }
+ }
+diff --git a/Examples/CellUseDemo/SessionNotifications.swift b/Examples/CellUseDemo/SessionNotifications.swift
+index f2ec83e4d766c6ae6657c38bacf6ca332cb0adce..5948dd5901a6d2d755ecd08473aaa6bba2bf5068 100644
+--- a/Examples/CellUseDemo/SessionNotifications.swift
++++ b/Examples/CellUseDemo/SessionNotifications.swift
+@@ -14,7 +14,7 @@ struct NotificationSetup: View {
+                 VStack(spacing:12) {
+                     Text("A little help? 👋")
+                         .font(.largeTitle.bold()).tracking(-0.7).accessibilityAddTraits(.isHeader)
+-                    Text("Get replies and help requests while you’re in another app. To see them during Focus, allow Time Sensitive notifications in your Focus settings.")
++                    Text("Get replies and help requests while you’re in another app. During Focus, allow notifications from SkyPhone Lab in Settings.")
+                         .foregroundStyle(.secondary).lineSpacing(3)
+                         .fixedSize(horizontal:false,vertical:true)
+                 }
+@@ -190,7 +190,7 @@ struct SessionNotifications: View {
+                 guard !blocked else { return }
+                 guard test else { enabled = true; return }
+                 let content = UNMutableNotificationContent()
+-                content.interruptionLevel = .timeSensitive
++                content.interruptionLevel = .active
+                 content.title = "SkyPhone"
+                 content.body = "Your test notification arrived."
+                 content.sound = .default
+diff --git a/Examples/SharedBrand/SkydiveAttributes.swift b/Examples/SharedBrand/SkydiveAttributes.swift
+index 2d1481e6745fa106ca6cb8fb8af21cb30836b393..be72eb4c8b62cad1a8a56d01268d365338f24f3c 100644
+--- a/Examples/SharedBrand/SkydiveAttributes.swift
++++ b/Examples/SharedBrand/SkydiveAttributes.swift
+@@ -2,7 +2,7 @@ import ActivityKit
+ import Foundation
+ 
+ struct SkydiveAttributes: ActivityAttributes {
+-    static let replyURL = URL(string:"skydive://read-reply")!
++    static let replyURL = URL(string:"skyphonelab107://read-reply")!
+ 
+     struct ContentState: Codable, Hashable {
+         var phase: Phase = .ready
+diff --git a/Runtime/Package.swift b/Runtime/Package.swift
+index 1c198fc69c26ab7851a0b1bae1c0ae278b0eb477..1a86d90334d1a5d6057a5d3a7a10e2e30dfd17d8 100644
+--- a/Runtime/Package.swift
++++ b/Runtime/Package.swift
+@@ -39,7 +39,6 @@ package.dependencies.append(.package(name: "CellUse", path: ".."))
+ package.products.append(.library(name: "CellUseRuntime", targets: ["CellUseRuntime"]))
+ package.targets.append(.target(name: "CellUseRuntime", dependencies: [
+     .product(name: "CellUse", package: "CellUse"),
+-    .product(name: "CellUseTunnel", package: "CellUse"),
+     "PhoneProbeRouting", "PhoneProbeCore",
+     .product(name: "DeviceHubClient", package: "DeviceHubKit"),
+     .product(name: "DeviceHubCore", package: "DeviceHubKit"),
+@@ -47,7 +46,7 @@ package.targets.append(.target(name: "CellUseRuntime", dependencies: [
+     .product(name: "DeviceHubTransport", package: "DeviceHubKit"),
+     .product(name: "DeviceHubPersistence", package: "DeviceHubKit"),
+     .product(name: "DeviceHubDiagnostics", package: "DeviceHubKit")
+-], path: "Sources/CellUseRuntime"))
++], path: "Sources/CellUseRuntime", exclude: ["CellUseConnection.swift"]))
+ package.targets.append(.testTarget(name: "CellUseRuntimeTests", dependencies: [
+     "CellUseRuntime", .product(name: "CellUse", package: "CellUse"),
+     .product(name: "DeviceHubClient", package: "DeviceHubKit"),
+diff --git a/Runtime/Sources/PhoneProbeRouting/RoutedNativeClient.swift b/Runtime/Sources/PhoneProbeRouting/RoutedNativeClient.swift
+index 6d143ab810a62f4835cda29d5b2c6999c2bed342..2d7e5660fbcf02c212e1572e8bcebb2480de59b0 100644
+--- a/Runtime/Sources/PhoneProbeRouting/RoutedNativeClient.swift
++++ b/Runtime/Sources/PhoneProbeRouting/RoutedNativeClient.swift
+@@ -19,14 +19,33 @@ public actor RouteDiagnostics {
+     }
+     // Kept in memory only. Do not include device identifiers in exported diagnostics.
+     private var checks: [String: (Int, String)] = [:]
++    // Session-local only. Never store the advertised port or any service identifiers in a report.
++    private var lastPortCheck: (sequence: Int, same: Bool)?
++    func currentSequence() -> Int { sequence }
++    func checkSummary(after mark: Int) -> String {
++        var parts = [value.mode == .vpnAdvertisedPort ? "Bonjour" : "Fixed"]
++        if let check = lastPortCheck, check.sequence > mark {
++            parts.append(check.same ? "Bonjour = fixed" : "Bonjour ≠ fixed")
++        }
++        let recent = value.events.filter { $0.sequence > mark }
++        if let event = recent.last(where: { $0.operation == "session" }) ??
++            recent.last(where: { $0.outcome != "started" }) ?? recent.last {
++            parts.append("\(event.operation) \(event.outcome)")
++            if let code = event.code { parts.append(code) }
++            if let stage = event.stage { parts.append(stage) }
++        }
++        return parts.joined(separator: " · ")
++    }
+     func verification(for id: String) -> (Int, String)? { checks[id] }
+     private var value: Snapshot
+     private var sequence = 0
+     public init(mode: ConnectionRoute.Mode) { value = Snapshot(mode: mode) }
+     func snapshot() -> Snapshot { value }
+     func path(_ path: VPNRouteStatus) { value.path = path }
+-    func record(_ operation: String, _ outcome: String, failure: NativeSessionFailure? = nil, target: String? = nil) {
++    func record(_ operation: String, _ outcome: String, failure: NativeSessionFailure? = nil,
++                target: String? = nil, advertised: UInt16? = nil) {
+         sequence += 1
++        if let advertised { lastPortCheck = (sequence, advertised == 49152) }
+         if let target {
+             let rejected = failure?.stage == "pair_verify_m2_authentication" ||
+                 failure?.stage == "pair_verify_peer_rejection"
+@@ -82,7 +101,8 @@ public enum RoutedNativeClient {
+             verifyRemotePairing: { (original) async throws(NativeSessionFailure) in
+                 try await validateRoute(route, diagnostics: diagnostics, check: check)
+                 let routed = try request(original, route: route)
+-                await diagnostics.record("verify", "started", target: original.target.deviceID.rawValue)
++                await diagnostics.record("verify", "started", target: original.target.deviceID.rawValue,
++                                         advertised: original.service.endpoint.port)
+                 do throws(NativeSessionFailure) {
+                     try await native.verifyRemotePairing(routed)
+                     await diagnostics.record("verify", "succeeded", target: original.target.deviceID.rawValue)
+diff --git a/Runtime/Sources/PhoneProbeRouting/VPNRouteCheck.swift b/Runtime/Sources/PhoneProbeRouting/VPNRouteCheck.swift
+index 1510c97b1bf2d0566f3ce13536377ac47fc9dfed..387cf53c132f8659c0e8c20866e624bdcf9590de 100644
+--- a/Runtime/Sources/PhoneProbeRouting/VPNRouteCheck.swift
++++ b/Runtime/Sources/PhoneProbeRouting/VPNRouteCheck.swift
+@@ -10,6 +10,10 @@ public enum VPNRouteStatus: String, Codable, Sendable {
+ /// A utun existing somewhere is insufficient: this destination must use it.
+ public enum VPNRouteCheck {
+     public static func status(for route: ConnectionRoute) -> VPNRouteStatus {
++        status(for: route, expectedSource: nil)
++    }
++
++    public static func status(for route: ConnectionRoute, expectedSource: String?) -> VPNRouteStatus {
+         guard route.mode != .direct else { return .direct }
+         let descriptor = socket(AF_INET, SOCK_DGRAM, 0)
+         guard descriptor >= 0 else { return .unavailable }
+@@ -49,6 +53,12 @@ public enum VPNRouteCheck {
+                 sourceOnTunnel = true
+             }
+         }
+-        return sourceOnTunnel ? .tunnel : .otherInterface
++        guard sourceOnTunnel else { return .otherInterface }
++        if let expectedSource {
++            var expected = in_addr()
++            guard expectedSource.withCString({ inet_pton(AF_INET, $0, &expected) }) == 1,
++                  source.sin_addr.s_addr == expected.s_addr else { return .otherInterface }
++        }
++        return .tunnel
+     }
+ }
+diff --git a/Runtime/Tests/PhoneProbeRoutingTests/RoutedNativeClientTests.swift b/Runtime/Tests/PhoneProbeRoutingTests/RoutedNativeClientTests.swift
+index bcba15a5e5160307ba482cef82a55167bf921ddd..246e4fbec0707be02c542998077597a67b377d42 100644
+--- a/Runtime/Tests/PhoneProbeRoutingTests/RoutedNativeClientTests.swift
++++ b/Runtime/Tests/PhoneProbeRoutingTests/RoutedNativeClientTests.swift
+@@ -68,29 +68,41 @@ private func inertSession() -> NativeSession {
+     #expect(advertised.service.endpoint.port == original.service.endpoint.port)
+ }
+ 
+-@Test func discoveryAndSessionUseTheSameVPNRoute() async throws {
++@Test(arguments: [ConnectionRoute.Mode.localVPN, .vpnAdvertisedPort])
++func discoveryAndSessionUseTheSameVPNRoute(_ mode: ConnectionRoute.Mode) async throws {
+     let calls = Calls()
+-    let diagnostics = RouteDiagnostics(mode: .localVPN)
++    let diagnostics = RouteDiagnostics(mode: mode)
+     let client = RoutedNativeClient.wrap(stub(calls),
+-        route: try ConnectionRoute(mode: .localVPN, peer: "10.7.0.1"), diagnostics: diagnostics, check: { _ in .tunnel })
++        route: try ConnectionRoute(mode: mode, peer: "10.7.0.1"), diagnostics: diagnostics, check: { _ in .tunnel })
+     let request = try fixture()
+     try await client.verifyRemotePairing(request)
+     let session = try await client.makeRemoteSession(request)
+     try await session.cancel()
+     let captured = await calls.requests
+     #expect(captured.count == 2)
+-    #expect(captured.allSatisfy { $0.service.endpoint.address == Data([10, 7, 0, 1]) && $0.service.endpoint.port == 49152 })
++    let expected: UInt16 = mode == .localVPN ? 49152 : 54321
++    #expect(captured.allSatisfy { $0.service.endpoint.address == Data([10, 7, 0, 1]) && $0.service.endpoint.port == expected })
++    #expect(captured.allSatisfy { $0.service.authTags == request.service.authTags && $0.target.deviceID == request.target.deviceID })
++    let summary = await diagnostics.checkSummary(after: 0)
++    #expect(summary.contains("Bonjour ≠ fixed"))
++    #expect(!summary.contains("54321"))
++    #expect(!summary.contains("synthetic"))
++    let marker = await diagnostics.currentSequence()
++    let idle = await diagnostics.checkSummary(after: marker)
++    #expect(!idle.contains("session"))
++    #expect(!idle.contains("≠"))
+     let snapshot = await diagnostics.snapshot()
+     #expect(snapshot.verificationSuccesses == 1)
+     #expect(snapshot.verificationAttempts == 1)
+ }
+ 
+-@Test(arguments: [VPNRouteStatus.localAddress, .otherInterface, .unavailable])
+-func missingVPNNeverCallsNativeTransport(_ status: VPNRouteStatus) async throws {
++@Test(arguments: [VPNRouteStatus.localAddress, .otherInterface, .unavailable],
++      [ConnectionRoute.Mode.localVPN, .vpnAdvertisedPort])
++func missingVPNNeverCallsNativeTransport(_ status: VPNRouteStatus, _ mode: ConnectionRoute.Mode) async throws {
+     let calls = Calls()
+-    let diagnostics = RouteDiagnostics(mode: .localVPN)
++    let diagnostics = RouteDiagnostics(mode: mode)
+     let client = RoutedNativeClient.wrap(stub(calls),
+-        route: try ConnectionRoute(mode: .localVPN, peer: "10.7.0.1"), diagnostics: diagnostics, check: { _ in status })
++        route: try ConnectionRoute(mode: mode, peer: "10.7.0.1"), diagnostics: diagnostics, check: { _ in status })
+     let request = try fixture()
+     await #expect(throws: NativeSessionFailure.self) { try await client.verifyRemotePairing(request) }
+     await #expect(throws: NativeSessionFailure.self) { try await client.makeRemoteSession(request) }
+@@ -98,12 +110,24 @@ func missingVPNNeverCallsNativeTransport(_ status: VPNRouteStatus) async throws
+     #expect(await diagnostics.snapshot().verificationSuccesses == 0)
+ }
+ 
+-@Test func authenticationFailureIsPreservedWithoutFallbackOrFalseSuccess() async throws {
++@Test func localCheckDistinguishesPortEqualityAndConnectionFailure() async {
++    let diagnostics = RouteDiagnostics(mode: .vpnAdvertisedPort)
++    await diagnostics.record("verify", "started", advertised: 49152)
++    let failure = NativeSessionFailure(code: "remote_pairing_connect_failed", stage: "pair_verify", retryable: true)
++    await diagnostics.record("verify", "failed", failure: failure, target: "synthetic-device")
++    let summary = await diagnostics.checkSummary(after: 0)
++    #expect(summary.contains("Bonjour = fixed"))
++    #expect(summary.contains("remote_pairing_connect_failed"))
++    #expect(!summary.contains("synthetic-device"))
++}
++
++@Test(arguments: [ConnectionRoute.Mode.localVPN, .vpnAdvertisedPort])
++func authenticationFailureIsPreservedWithoutFallbackOrFalseSuccess(_ mode: ConnectionRoute.Mode) async throws {
+     let calls = Calls()
+-    let diagnostics = RouteDiagnostics(mode: .localVPN)
++    let diagnostics = RouteDiagnostics(mode: mode)
+     let failure = NativeSessionFailure(code: "pair_verify_failed", stage: "pair_verify_m2_signature", retryable: false)
+     let client = RoutedNativeClient.wrap(stub(calls, failure: failure),
+-        route: try ConnectionRoute(mode: .localVPN, peer: "10.7.0.1"), diagnostics: diagnostics, check: { _ in .tunnel })
++        route: try ConnectionRoute(mode: mode, peer: "10.7.0.1"), diagnostics: diagnostics, check: { _ in .tunnel })
+     await #expect(throws: failure) { try await client.verifyRemotePairing(fixture()) }
+     #expect(await calls.requests.count == 1)
+     let snapshot = await diagnostics.snapshot()
+diff --git a/Scripts/test-live.sh b/Scripts/test-live.sh
+index fe03b409c39ba10ffbd0b34a6ae94427c4ecb1d4..1b4c3586ea5bb5ec19d14a2b7ab275792cbec358 100644
+--- a/Scripts/test-live.sh
++++ b/Scripts/test-live.sh
+@@ -62,6 +62,11 @@ for (name,app) in [("spotify",QuickLaunch.spotify),("clock",.clock),("maps",.map
+ let calendar = ["type":"computer.text","text":"[[skydive:open:Calendar]]"]
+ precondition(QuickLaunch.parse(calendar) == .installedApp("calendar"))
+ rejected(calendar)
++for name in ["SkyPhone Lab", "SkyPhone"] {
++    let route = ["type":"computer.text","text":"[[skydive:open:\(name)]]"]
++    precondition(QuickLaunch.parse(route) == .installedApp(name.lowercased()))
++    rejected(route)
++}
+ for invalid in ["[[skydive:routine]]","[[skydive:clock]] trailing","[[skydive:shortcuts://]]",
+                 "[[skydive:open:]]","[[skydive:open:Calendar]] trailing","[[skydive:open:A\nB]]",
+                 "[[skydive:open:Calendar]][[skydive:open:Mail]]"] {
+diff --git a/project.yml b/project.yml
+index 837a1c2090c0be982f5c9e34519e5410db18f3dc..4739dc63f1c009fd63baecd2bf397427aec60ac8 100644
+--- a/project.yml
++++ b/project.yml
+@@ -52,44 +52,6 @@ targets:
+         PRODUCT_MODULE_NAME: DeviceHubLive
+         SKIP_INSTALL: YES
+         SWIFT_INSTALL_OBJC_HEADER: NO
+-  GlideTunnel:
+-    type: app-extension
+-    platform: iOS
+-    sources:
+-      - path: Templates/EmbeddedTunnel/PacketTunnelProvider.swift
+-    configFiles:
+-      Debug: Config/Project.xcconfig
+-      Release: Config/Project.xcconfig
+-    dependencies:
+-      - package: CellUse
+-        product: CellUseTunnel
+-    settings:
+-      base:
+-        INFOPLIST_FILE: Templates/EmbeddedTunnel/Info.plist
+-        CODE_SIGN_ENTITLEMENTS: Templates/EmbeddedTunnel/Tunnel.entitlements
+-        PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID).tunnel
+-        DEVELOPMENT_TEAM: $(PROBE_TEAM)
+-        CODE_SIGN_STYLE: Automatic
+-        TARGETED_DEVICE_FAMILY: "1,2"
+-        SKIP_INSTALL: YES
+-  SkydiveActivity:
+-    type: app-extension
+-    platform: iOS
+-    sources:
+-      - path: Examples/SkydiveActivity
+-      - path: Examples/SharedBrand
+-    configFiles:
+-      Debug: Config/Project.xcconfig
+-      Release: Config/Project.xcconfig
+-    settings:
+-      base:
+-        INFOPLIST_FILE: Config/Activity.plist
+-        PRODUCT_BUNDLE_IDENTIFIER: $(PROBE_BUNDLE_ID).activity
+-        DEVELOPMENT_TEAM: $(PROBE_TEAM)
+-        CODE_SIGN_STYLE: Automatic
+-        TARGETED_DEVICE_FAMILY: "1,2"
+-        APPLICATION_EXTENSION_API_ONLY: YES
+-        SKIP_INSTALL: YES
+   CellUseDemo:
+     type: application
+     platform: iOS
+@@ -123,12 +85,6 @@ targets:
+       - package: CellUseNative
+         product: CellUseRuntime
+       - package: CellUse
+-      - package: CellUse
+-        product: CellUseTunnel
+-      - target: SkydiveActivity
+-        embed: true
+-      - target: GlideTunnel
+-        embed: true
+       - package: WebRTC
+       - package: Mixpanel
+       - package: DeviceHubKit
+@@ -145,7 +101,6 @@ targets:
+         product: DeviceHubTransport
+     settings:
+       base:
+-        CODE_SIGN_ENTITLEMENTS: Config/SkyPhone.entitlements
+         SWIFT_OBJC_BRIDGING_HEADER: Examples/CellUseDemo/SkydiveBridge.h
+         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+         INFOPLIST_FILE: Config/Info.plist
