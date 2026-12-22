@@ -1,5 +1,9 @@
 # SkyPhone Lab
 
+> **Lab 112 status.** We have no successful end-to-end Shortcuts test for Lab 112. Lab 111 introduced the actions. The local 112 draft retains them and adds a separate one-tap experiment without Shortcuts. Neither automation has been verified on device. The successful 5G result used **manual steps in Lab 110**.
+>
+> **Lab 112 的快捷指令尚未验证成功。** 快捷指令从 Lab 111 加入，112 的本地草稿保留了这些动作。112 另有免快捷指令的一键启动实验，也尚未验证。已确认成功的是 **Lab 110 手动关闭蜂窝数据、建立本机连接、再恢复 5G**。
+
 Unofficial source patches for [SkyPhone](https://github.com/anandx/skydive-ios) and a single-device investigation of [issue #25](https://github.com/anandx/skydive-ios/issues/25).
 
 **[Read the device report](REPORT.md) · [中文进度与真机测试报告](REPORT.zh-CN.md) · [Proxy implementation and tests](patches/01-proxy.patch)**

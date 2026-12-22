@@ -1,5 +1,7 @@
 # Starting phone control on Wi-Fi and 5G
 
+> **Lab 112 status.** We have no successful end-to-end Shortcuts test for Lab 112. Lab 111 introduced the actions. The local 112 draft retains them and adds a separate one-tap experiment without Shortcuts. Neither automation has been verified on device. The successful 5G result used **manual steps in Lab 110**.
+
 22 December 2026 · [中文](REPORT.zh-CN.md) · [Source and tests](README.md) · [Upstream discussion](https://github.com/anandx/skydive-ios/issues/25)
 
 **A new session failed on 5G. An existing local session survived a return to 5G in one Lab 110 trial.** This distinction gives us two separate cases to test. The observations below come from one iPhone.
