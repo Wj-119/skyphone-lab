@@ -9,12 +9,17 @@ STEPS = [
     ("110", "02-lab110.patch", "e311d37e399f2121fe0a125135f01f229d46794c"),
     ("111", "03-shortcuts111.patch", "df48a6836e0aaa200fb9daa13c89671d38fc4276"),
 ]
+# 118 descends from the manual baseline and omits the Shortcuts experiment.
+TARGETS = {step[0]: STEPS[:i+1] for i, step in enumerate(STEPS)}
+TARGETS["118"] = TARGETS["110"] + [
+    ("118", "04-lab118-from-110.patch", "3d38030ca12c51fd9e2e91be883c998b3b72de3c"),
+]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("checkout", type=Path)
-    parser.add_argument("target", choices=[s[0] for s in STEPS])
+    parser.add_argument("target", choices=list(TARGETS))
     args = parser.parse_args()
     checkout = args.checkout.resolve(strict=True)
     patches = Path(__file__).resolve().parent / "patches"
@@ -29,7 +34,7 @@ def main():
     if git("rev-parse", "--abbrev-ref", "HEAD") != "HEAD" or git("status", "--porcelain"):
         parser.error("Use a clean, detached checkout. Existing changes will be left alone.")
 
-    for name, patch, expected in STEPS:
+    for name, patch, expected in TARGETS[args.target]:
         path = str(patches / patch)
         git("apply", "--check", "--index", "--whitespace=error", path)
         git("apply", "--index", "--whitespace=error", path)
@@ -37,8 +42,6 @@ def main():
         if actual != expected:
             raise SystemExit(f"Unexpected source tree after {patch}: {actual}. Stop here.")
         print(f"Verified {name}  {actual}")
-        if args.target == name:
-            break
     git("diff", "--cached", "--check", BASE)
     print("Source changes staged for review. No build or signing was started.")
 

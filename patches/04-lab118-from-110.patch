@@ -1,0 +1,1348 @@
+diff --git a/Config/Info.plist b/Config/Info.plist
+index b8a984d652c206569d715abb82e238439cdcd2dc..73fbcec28c2b47e24fe1c48d0113357777faeb78 100644
+--- a/Config/Info.plist
++++ b/Config/Info.plist
+@@ -15,7 +15,7 @@
+     <key>CFBundleURLName</key><string>$(PRODUCT_BUNDLE_IDENTIFIER).reply</string>
+     <key>CFBundleURLSchemes</key><array><string>skyphonelab107</string></array>
+   </dict></array>
+-  <key>CFBundleVersion</key><string>110</string>
++  <key>CFBundleVersion</key><string>118</string>
+   <key>SkyPhoneFeedbackEnabled</key><string>$(SKYPHONE_FEEDBACK_ENABLED)</string>
+   <key>SkyPhoneReviewCode</key><string>$(SKYPHONE_REVIEW_CODE)</string>
+   <key>SkyPhoneMixpanelToken</key><string>$(SKYPHONE_MIXPANEL_TOKEN)</string>
+diff --git a/Examples/CellUseDemo/GlideHome.swift b/Examples/CellUseDemo/GlideHome.swift
+index f5acdd2e24561e614c64cbfb6f43e3145185e50f..efaee5d9a19d3883befdd1e59aca23f96d785a90 100644
+--- a/Examples/CellUseDemo/GlideHome.swift
++++ b/Examples/CellUseDemo/GlideHome.swift
+@@ -208,19 +208,21 @@ struct GlideHome: View {
+             let tap = ProcessInfo.processInfo.systemUptime
+             do {
+                 guard !Task.isCancelled else { return }
+-                let meter = Task { await account.usage() }
+-                do { try await model.restorePhone() }
+-                catch { meter.cancel(); throw error }
++                let earlyMeter: Task<AccountUsage?, Never>? = model.directCandidate ? nil : Task { await account.usage() }
++                do { try await model.restoreForStart() }
++                catch { earlyMeter?.cancel(); throw error }
+                 guard !Task.isCancelled, phase == .active, !model.backgrounded,
+                       account.signedIn, !account.skydiveAccessDenied else {
+-                    meter.cancel()
++                    earlyMeter?.cancel()
+                     if !model.closing { await model.stop() }
+                     return
+                 }
++                let meter = earlyMeter ?? Task { await account.usage() }
+                 live.start(model,account,meter:meter,tappedAt:tap)
+             } catch {
+                 guard !Task.isCancelled else { return }
+                 SkyPhoneAnalytics.gate(.blocked, reason:.restoreFailed)
++                defer { problem += model.directSummary }
+                 if let issue = error as? DiscoveryIssue {
+                     problem = issue.guidance
+                     return
+@@ -464,7 +466,7 @@ struct GlideHome: View {
+                     }.buttonStyle(.plain).frame(maxWidth:380)
+                     .disabled(account.checkingAccess || needsInitialCheck)
+                     if cellularEligible && reconnect == nil && model.canChangePort {
+-                        Button("蜂窝网络启动（实验）") {
++                        Button("手动分步启动（备用）") {
+                             guard phase == .active, cellular == .idle else { return }
+                             problem = ""
+                             cellular = .instructions
+@@ -795,7 +797,7 @@ private struct SkydiveSettings: View {
+         screenCheck = "Checking screen capture…"
+         let marker = await model.checkMarker()
+         do {
+-            try await model.restorePhone()
++            try await model.restoreForStart()
+             try Task.checkCancellation()
+             let detail = await model.localCheckDetails(since: marker)
+             screenCheck = "Screen capture is working.\n\(detail)"
+@@ -805,6 +807,7 @@ private struct SkydiveSettings: View {
+                 (error as? GlideReconnectError).map { String(describing: $0) } ?? "connection"
+             screenCheck = "Phone check failed (\(reason)).\n\(detail)"
+         }
++        screenCheck += model.directSummary
+         if !model.closing && (model.hasSession || model.connecting) { await model.stop() }
+     }
+     @State private var logoutError = false
+@@ -899,7 +902,7 @@ private struct SkydiveSettings: View {
+                     ))
+                     .disabled(live.active || !model.canChangePort)
+                 } header: {
+-                    Text("Lab 110 · Local connection")
++                    Text("Lab 118 · Local connection")
+                 } footer: {
+                     Text("Off uses the Lab 108 fixed port. On uses the port announced by the paired device through the same VPN. Test phone control below after switching. Resets on app restart.")
+                 }
+@@ -930,7 +933,7 @@ private struct SkydiveSettings: View {
+                 } header: {
+                     Text("Device checks")
+                 } footer: {
+-                    Text("Test phone control checks screen capture over the local VPN without starting a ChatGPT session.")
++                    Text("无 Wi-Fi 时可保持蜂窝数据开启。若两次配对连接均被拒绝，Lab 会自检 VPN，往返成功后自动重试配对。此检查不启动语音。")
+                 }
+                 if account.signedIn {
+                     if shortcutConsent {
+diff --git a/Examples/CellUseDemo/LabCellularPanel.swift b/Examples/CellUseDemo/LabCellularPanel.swift
+index 16690271def5566481ed8dff6e859be72b40b22a..61fe7f08a022e4bcae6651ebc84707649bdc6039 100644
+--- a/Examples/CellUseDemo/LabCellularPanel.swift
++++ b/Examples/CellUseDemo/LabCellularPanel.swift
+@@ -66,7 +66,7 @@ struct LabCellularPanel: View {
+     var body: some View {
+         ScrollView {
+             VStack(spacing: 22) {
+-                Text("Lab 110 · 蜂窝网络实验").font(.subheadline).foregroundStyle(.secondary)
++                Text("Lab 118 · 手动备用流程").font(.subheadline).foregroundStyle(.secondary)
+                 Image(systemName: "antenna.radiowaves.left.and.right")
+                     .font(.system(size: 38)).foregroundStyle(.blue).accessibilityHidden(true)
+                 Text(step.title).font(.title.bold())
+diff --git a/Examples/CellUseDemo/LabDirect.h b/Examples/CellUseDemo/LabDirect.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..9fdbe6bdd22cd7f4f836f52099b5521bd837cb2b
+--- /dev/null
++++ b/Examples/CellUseDemo/LabDirect.h
+@@ -0,0 +1,89 @@
++#pragma once
++#include <stdbool.h>
++#include <stdint.h>
++
++// Only the subsequent control tunnel retains the Lab 114 retry policy.
++// 0 = normal TCP, 1 = local source, 2 = interface + source, 3 = stop.
++static inline uint32_t lab115_next(uint32_t mode, bool transient, bool same_tunnel) {
++    return transient && same_tunnel && mode < 2 ? mode + 1 : 3;
++}
++static inline uint32_t lab115_eligible(bool mobile, bool wifi, bool ambiguous, uint32_t tunnel) {
++    return mobile && !wifi && !ambiguous ? tunnel : 0;
++}
++#if defined(__APPLE__) || defined(LAB115_MOCK)
++#ifndef LAB115_MOCK
++#include <arpa/inet.h>
++#include <ifaddrs.h>
++#include <net/if.h>
++#include <sys/socket.h>
++#include <errno.h>
++#endif
++#include <string.h>
++
++// The descriptor is a private socketpair, supplied by Rust. Never forward an
++// empty buffer. Return 0 on transient backpressure, -1 on EOF or a fatal error.
++static inline int32_t lab115_transfer(int32_t fd, uint8_t *bytes, int32_t count, bool write_side) {
++    if (fd < 0 || !bytes || count <= 0 || count > 16384) return -1;
++    int32_t n = write_side ? (int32_t)send(fd, bytes, count, MSG_DONTWAIT)
++                           : (int32_t)recv(fd, bytes, count, MSG_DONTWAIT);
++    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)) return 0;
++    return n > 0 && n <= count ? n : -1;
++}
++
++static inline bool lab115_path_ok(uint32_t expected, uint32_t actual,
++                                 const uint8_t *ip, int32_t len) {
++    return expected && actual == expected && ip && len == 4 &&
++           ip[0] == 10 && ip[1] == 7 && ip[2] == 1 && ip[3] == 1;
++}
++
++// The caller also checks the original LabRoute before arming this scope.
++// Do not publish interface names, addresses or device identifiers.
++static inline uint32_t lab115_index(void) {
++    struct ifaddrs *list = NULL;
++    if (getifaddrs(&list) != 0) return 0;
++    bool mobile = false, wifi = false, ambiguous = false;
++    uint32_t tunnel = 0;
++    for (struct ifaddrs *it = list; it; it = it->ifa_next) {
++        const char *name = it->ifa_name;
++        if (!name || !it->ifa_addr || !(it->ifa_flags & IFF_UP)) continue;
++        int af = it->ifa_addr->sa_family;
++        if (af == AF_INET6) {
++            const struct in6_addr *a = &((const struct sockaddr_in6 *)it->ifa_addr)->sin6_addr;
++            if (IN6_IS_ADDR_LINKLOCAL(a) || IN6_IS_ADDR_UNSPECIFIED(a)) continue;
++        } else if (af == AF_INET) {
++            uint32_t ip = ntohl(((const struct sockaddr_in *)it->ifa_addr)->sin_addr.s_addr);
++            if (ip == 0 || (ip >> 16) == 0xa9fe) continue;
++            if (!strncmp(name,"utun",4) && ip == 0x0a070101u) {
++                uint32_t idx = if_nametoindex(name);
++                if (!idx || (tunnel && tunnel != idx)) ambiguous = true;
++                tunnel = idx;
++            }
++        } else continue;
++        if (!strcmp(name,"en0")) wifi = true;
++        if (!strncmp(name,"pdp_ip",6)) mobile = true;
++    }
++    freeifaddrs(list);
++    return lab115_eligible(mobile, wifi, ambiguous, tunnel);
++}
++// The callback must duplicate the borrowed Unix descriptor before returning.
++typedef bool (*LabPairOpen)(int32_t, uint16_t, uint32_t);
++bool lab115_begin(uint64_t token, uint32_t index, uint32_t (*read_index)(void),
++                  uint32_t (*next)(uint32_t, bool, bool), LabPairOpen open_pair);
++void lab115_end(uint64_t token);
++uint32_t lab115_result(uint64_t token, bool tunnel);
++uint32_t lab115_elapsed(uint64_t token);
++uint32_t lab117_first(uint64_t token);
++uint32_t lab118_check(uint64_t token, bool retry);
++
++// Reject unrelated interfaces, stale indices and recycled interface names.
++static inline bool lab117_match(uint32_t expected, uint32_t current,
++                                uint32_t candidate, const char *name) {
++    return expected && expected == current && expected == candidate &&
++           name && !strncmp(name, "utun", 4) && name[4] &&
++           if_nametoindex(name) == expected;
++}
++static inline bool lab115_arm(uint64_t token, LabPairOpen open_pair) {
++    uint32_t index = lab115_index();
++    return index && open_pair && lab115_begin(token, index, lab115_index, lab115_next, open_pair);
++}
++#endif
+diff --git a/Examples/CellUseDemo/LabPairLink.swift b/Examples/CellUseDemo/LabPairLink.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..87fd78dbce516eada91997d33293e68c1229f9e9
+--- /dev/null
++++ b/Examples/CellUseDemo/LabPairLink.swift
+@@ -0,0 +1,230 @@
++import Darwin
++import Dispatch
++import Foundation
++import Network
++
++// DeviceHub calls this synchronously from a Tokio worker. The descriptor is
++// borrowed until return. Do not capture a UI actor or defer the dup to a Task.
++private func labOpenPairOnWorker(_ fd: Int32, _ port: UInt16, _ index: UInt32) -> Bool {
++    LabPairLink.open(fd, port, index)
++}
++
++// Only the paired device's control socket crosses this private socket pair.
++// No listener, no credentials, and no changes to the global VPN or URLSession.
++final class LabPairLink: @unchecked Sendable {
++    // Form the C function pointer here, outside ProbeModel's @MainActor context.
++    nonisolated static var workerCallback: LabPairOpen { labOpenPairOnWorker }
++
++    private static let block = 16 * 1024
++    private let queue = DispatchQueue(label: "lab117.local-pair")
++    private let destination: NWEndpoint.Port
++    private var monitor: NWPathMonitor?
++    private var link: NWConnection?
++    private let index: UInt32
++    private let fd: Int32
++    private let input: DispatchSourceRead
++    private let output: DispatchSourceWrite
++
++    // Confined to queue after start. A read waits for its corresponding write.
++    private var closed = false
++    private var reported = false
++    private var ready = false
++    private var sending = false
++    private var writing = false
++    private var pending = Data()
++    private var endAfterWrite = false
++    private var waitingCode: UInt8 = 2
++    private var sendSequence: UInt64 = 0
++
++    // Rust keeps its own end. The borrowed descriptor is valid only in this call.
++    nonisolated fileprivate static func open(_ borrowed: Int32, _ port: UInt16, _ index: UInt32) -> Bool {
++        guard port != 0, let destination = NWEndpoint.Port(rawValue: port),
++              index != 0, lab115_index() == index else { return false }
++        let fd = Darwin.dup(borrowed)
++        guard fd >= 0 else { return false }
++        var on: Int32 = 1
++        guard Darwin.setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on,
++                                socklen_t(MemoryLayout<Int32>.size)) == 0 else {
++            Darwin.close(fd)
++            return false
++        }
++        LabPairLink(destination, index, fd).start()
++        return true
++    }
++
++    private init(_ destination: NWEndpoint.Port, _ index: UInt32, _ fd: Int32) {
++        self.destination = destination
++        self.index = index
++        self.fd = fd
++        input = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
++        output = DispatchSource.makeWriteSource(fileDescriptor: fd, queue: queue)
++    }
++
++    private func start() {
++        queue.async { [self] in
++            // Keep the fd alive until BOTH sources have stopped observing it.
++            let done = DispatchGroup()
++            done.enter()
++            done.enter()
++            input.setCancelHandler { done.leave() }
++            output.setCancelHandler { done.leave() }
++            done.notify(queue: queue) { [fd = self.fd] in Darwin.close(fd) }
++            input.setEventHandler { [self] in readLocal() }
++            output.setEventHandler { [self] in writeLocal() }
++            input.resume()
++            let watcher = NWPathMonitor()
++            monitor = watcher
++            watcher.pathUpdateHandler = { [weak self] path in self?.selectInterface(path) }
++            watcher.start(queue: queue)
++            // A VPN can be absent from the path monitor's public list. In that
++            // case let the worker try IP_BOUND_IF on the same verified index.
++            queue.asyncAfter(deadline: .now() + .milliseconds(350)) { [weak self] in
++                guard let self, self.monitor != nil, !self.closed, !self.reported else { return }
++                self.report(lab115_index() == self.index ? 9 : 7)
++            }
++        }
++    }
++
++    private func endMonitoring() {
++        monitor?.pathUpdateHandler = nil
++        monitor?.cancel()
++        monitor = nil
++    }
++
++    private func selectInterface(_ path: NWPath) {
++        guard monitor != nil, !closed, !reported, link == nil else { return }
++        let current = lab115_index()
++        guard current == index else { report(7); return }
++        guard let target = path.availableInterfaces.first(where: { item in
++            guard let candidate = UInt32(exactly: item.index) else { return false }
++            return item.name.withCString { lab117_match(index, current, candidate, $0) }
++        }) else { return }
++        endMonitoring()
++        let policy = NWParameters.tcp
++        policy.requiredInterface = target
++        // Do not preselect a source or exclude the VPN's underlying transport.
++        // Check the chosen address before releasing the stream to DeviceHub.
++        let connection = NWConnection(host: "10.7.0.1", port: destination, using: policy)
++        link = connection
++        connection.stateUpdateHandler = { [weak self] state in self?.update(state) }
++        connection.start(queue: queue)
++        queue.asyncAfter(deadline: .now() + .milliseconds(950)) { [weak self] in
++            guard let self, !self.reported, !self.closed else { return }
++            self.report(self.waitingCode)
++        }
++    }
++
++    static func status(_ error: NWError) -> UInt8 {
++        switch error {
++        case .posix(.ECONNREFUSED): return 4
++        case .posix(.ENETUNREACH): return 3
++        case .posix(.EHOSTUNREACH): return 10
++        case .posix(.ENETDOWN): return 11
++        case .posix(.EPERM), .posix(.EACCES): return 5
++        case .posix(.ETIMEDOUT): return 2
++        case .posix(.EADDRNOTAVAIL): return 7
++        default: return 6
++        }
++    }
++
++    private func update(_ state: NWConnection.State) {
++        guard !closed, !reported || ready else { return }
++        switch state {
++        case .ready:
++            guard !reported else { return }
++            guard let path = link?.currentPath,
++                  case let .hostPort(.ipv4(local), _)? = path.localEndpoint,
++                  lab115_path_ok(index, lab115_index(), Array(local.rawValue),
++                                 Int32(local.rawValue.count)) else { report(7); return }
++            report(1)
++        case .waiting(let error):
++            if reported { stop() }
++            else { waitingCode = 20 + Self.status(error) }
++        case .failed(let error):
++            if reported { stop() }
++            else { report(Self.status(error)) }
++        case .cancelled: stop()
++        default: break
++        }
++    }
++
++    // One local status byte is consumed by Rust before the original pairing code.
++    private func report(_ status: UInt8) {
++        guard !reported, !closed else { return }
++        reported = true
++        ready = status == 1
++        endMonitoring()
++        if !ready {
++            link?.stateUpdateHandler = nil
++            link?.cancel()
++            link = nil
++        }
++        enqueue(Data([status]), final: !ready)
++    }
++
++    private func enqueue(_ bytes: Data, final: Bool) {
++        guard !closed, !writing else { return }
++        pending = bytes
++        endAfterWrite = final
++        writing = true
++        output.resume()
++    }
++
++    private func writeLocal() {
++        guard !closed, writing else { return }
++        let count = pending.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
++            lab115_transfer(fd, buf.bindMemory(to: UInt8.self).baseAddress, Int32(buf.count), true)
++        }
++        if count == 0 { return }
++        guard count > 0 else { stop(); return }
++        pending.removeFirst(Int(count))
++        guard pending.isEmpty else { return }
++        writing = false
++        output.suspend()
++        if endAfterWrite { stop(); return }
++        guard let link else { stop(); return }
++        link.receive(minimumIncompleteLength: 1, maximumLength: Self.block) {
++            [weak self] data, _, complete, error in
++            guard let self, !self.closed else { return }
++            guard let data, !data.isEmpty else { self.stop(); return }
++            self.enqueue(data, final: complete || error != nil)
++        }
++    }
++
++    private func readLocal() {
++        guard !closed, !sending else { return }
++        var buf = [UInt8](repeating: 0, count: Self.block)
++        let n = lab115_transfer(fd, &buf, Int32(Self.block), false)
++        if n == 0 { return }
++        guard n > 0, ready, let link else { stop(); return }
++        sending = true
++        input.suspend()
++        sendSequence &+= 1
++        let ticket = sendSequence
++        // A stalled send must not keep a suspended reader alive after cancellation.
++        queue.asyncAfter(deadline: .now() + 5) { [weak self] in
++            guard let self, self.sending, self.sendSequence == ticket else { return }
++            self.stop()
++        }
++        link.send(content: Data(buf.prefix(Int(n))), completion: .contentProcessed { [weak self] error in
++            guard let self, !self.closed else { return }
++            guard error == nil else { self.stop(); return }
++            self.sending = false
++            self.input.resume()
++        })
++    }
++
++    private func stop() {
++        guard !closed else { return }
++        closed = true
++        endMonitoring()
++        link?.stateUpdateHandler = nil
++        link?.cancel()
++        link = nil
++        if sending { input.resume() }
++        if !writing { output.resume() }
++        input.cancel()
++        output.cancel()
++        pending.removeAll()
++    }
++}
+diff --git a/Examples/CellUseDemo/ProbeModel.swift b/Examples/CellUseDemo/ProbeModel.swift
+index 64994badd6758f425fa089713a9f938c97d890d5..a4b7ef96777143b8952cbeef342ba87201fee6a6 100644
+--- a/Examples/CellUseDemo/ProbeModel.swift
++++ b/Examples/CellUseDemo/ProbeModel.swift
+@@ -41,6 +41,70 @@ final class ProbeModel {
+     @ObservationIgnored private var connectivityCheck: Task<Void,Never>?
+     @ObservationIgnored private var preparingOffline = false
+ 
++    // The normal start and the local-only test use the same transport.
++    // Scope ends before any voice session. Never change the other app's VPN.
++    private(set) var directSummary = ""
++    var directCandidate: Bool {
++        canChangePort && !preparingOffline && externalRouteReady && lab115_index() != 0
++    }
++
++    func restoreForStart() async throws {
++        directSummary = ""
++        guard directCandidate else { try await restorePhone(); return }
++        try Task.checkCancellation()
++        let token = UInt64.random(in: 1...UInt64.max)
++        guard lab115_arm(token, LabPairLink.workerCallback) else { throw GlideReconnectError.busy }
++        defer {
++            let elapsed = lab115_elapsed(token)
++            let steps = [lab117_first(token), lab115_result(token, false),
++                         lab118_check(token, false), lab118_check(token, true)]
++            let labels = steps.filter { $0 != 0 }.map { Self.routeLabel($0) }
++            let pair = (labels.isEmpty ? "未尝试" : labels.joined(separator: " → ")) +
++                (elapsed == 0 ? "" : "（合计 \(elapsed) ms）")
++            let tunnel = Self.routeLabel(lab115_result(token, true))
++            lab115_end(token)
++            directSummary = "\nLab 118 · 本机配对 \(pair) · 控制隧道 \(tunnel)"
++        }
++        // Reuse only the local-first ordering. Cellular data stays on.
++        try await prepareOfflineControl()
++    }
++
++    private static func routeLabel(_ value: UInt32) -> String {
++        if value == 0 { return "未尝试" }
++        let path: String
++        switch value / 100 {
++        case 1: path = "默认"
++        case 2: path = "源地址"
++        case 3: path = "接口"
++        case 4: path = "NW 指定 VPN"
++        case 5: path = "TCP 绑定 VPN"
++        case 6: path = "VPN 自检"
++        case 7: path = "配对重试"
++        default: path = "未知"
++        }
++        let label: String
++        let code = value % 100
++        switch code % 20 {
++        case 0: label = "等待"
++        case 1: label = value == 601 ? "往返成功" : "已连接"
++        case 2: label = "超时"
++        case 3: label = "不可达"
++        case 4: label = "拒绝连接"
++        case 5: label = "权限不足"
++        case 7: label = "本地路径不匹配"
++        case 8: label = "本机桥接失败"
++        case 9: label = "未列出接口"
++        case 10: label = "主机不可达"
++        case 11: label = "网络已关闭"
++        case 12: label = "接口绑定失败"
++        case 13: label = "本地端口不可用"
++        case 14: label = "自检监听失败"
++        case 15: label = "往返路径不符"
++        default: label = "失败"
++        }
++        return path + "·" + (code >= 20 ? "等待到期/" : "") + label
++    }
++
+     // Skip the optional internet check during the intentionally offline step.
+     // The local route, pairing, input and frame checks remain mandatory.
+     func prepareOfflineControl() async throws {
+diff --git a/Examples/CellUseDemo/SkydiveBridge.h b/Examples/CellUseDemo/SkydiveBridge.h
+index af0d8d193d48c6114d6973c4cadc9f45ad5ca5d0..ed527380332a925ff665c2681302856c129819f0 100644
+--- a/Examples/CellUseDemo/SkydiveBridge.h
++++ b/Examples/CellUseDemo/SkydiveBridge.h
+@@ -1,5 +1,6 @@
+ #import "SkydiveAudio.h"
+ #include "TrojanWire.h"
++#include "LabDirect.h"
+ #include <stdbool.h>
+ #include <stdint.h>
+ #include <stddef.h>
+diff --git a/Patches/lab-direct.rs b/Patches/lab-direct.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2260c6758d46fb48c4f82640dbb5e031ad934eb2
+--- /dev/null
++++ b/Patches/lab-direct.rs
+@@ -0,0 +1,338 @@
++// Injected in the disposable DeviceHub build. Only change TCP connection
++// establishment. Only the initial pairing stream uses Network.framework.
++mod lab_direct {
++    use std::io::{self, ErrorKind};
++    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
++    use std::num::NonZeroU32;
++    use std::sync::Mutex;
++    use std::time::Duration;
++    use tokio::net::{TcpSocket, TcpStream};
++
++    const PEER: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 7, 0, 1));
++    const LOCAL: IpAddr = IpAddr::V4(Ipv4Addr::new(10, 7, 1, 1));
++    type OpenPair = extern "C" fn(i32, u16, u32) -> bool;
++    type Index = extern "C" fn() -> u32;
++    type Next = extern "C" fn(u32, bool, bool) -> u32;
++    #[derive(Clone, Copy)]
++    pub(super) struct Scope { token: u64, index: NonZeroU32, read: Index, next: Next, open_pair: OpenPair }
++    struct Run { scope: Scope, result: [u32; 2], pair_ms: u32, first: u32, reflection: u32, retry: u32 }
++    static ACTIVE: Mutex<Option<Run>> = Mutex::new(None);
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn lab115_begin(token: u64, index: u32, read: Index, next: Next, open_pair: OpenPair) -> bool {
++        let Some(index) = NonZeroU32::new(index) else { return false };
++        let Ok(mut state) = ACTIVE.lock() else { return false };
++        if token == 0 || state.is_some() { return false; }
++        *state = Some(Run { scope: Scope { token, index, read, next, open_pair }, result: [0; 2], pair_ms: 0, first: 0, reflection: 0, retry: 0 });
++        true
++    }
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn lab115_end(token: u64) {
++        if let Ok(mut state) = ACTIVE.lock() {
++            if state.as_ref().is_some_and(|run| run.scope.token == token) { *state = None; }
++        }
++    }
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn lab115_result(token: u64, tunnel: bool) -> u32 {
++        ACTIVE.lock().ok().and_then(|state| state.as_ref()
++            .filter(|run| run.scope.token == token).map(|run| run.result[tunnel as usize])).unwrap_or(0)
++    }
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn lab115_elapsed(token: u64) -> u32 {
++        ACTIVE.lock().ok().and_then(|state| state.as_ref()
++            .filter(|run| run.scope.token == token).map(|run| run.pair_ms)).unwrap_or(0)
++    }
++
++    // Only status codes cross the bridge. Never expose socket endpoints.
++    #[unsafe(no_mangle)]
++    pub extern "C" fn lab118_check(token: u64, retry: bool) -> u32 {
++        ACTIVE.lock().ok().and_then(|state| state.as_ref()
++            .filter(|run| run.scope.token == token)
++            .map(|run| if retry { run.retry } else { run.reflection })).unwrap_or(0)
++    }
++
++    #[unsafe(no_mangle)]
++    pub extern "C" fn lab117_first(token: u64) -> u32 {
++        ACTIVE.lock().ok().and_then(|state| state.as_ref()
++            .filter(|run| run.scope.token == token).map(|run| run.first)).unwrap_or(0)
++    }
++
++    pub(super) fn snapshot() -> Option<Scope> {
++        ACTIVE.lock().ok().and_then(|state| state.as_ref().map(|run| run.scope))
++    }
++
++    impl Scope {
++        fn valid(self) -> bool {
++            (self.read)() == self.index.get() &&
++                snapshot().is_some_and(|active| active.token == self.token)
++        }
++        fn note(self, tunnel: bool, mode: u32, code: u32) {
++            if let Ok(mut state) = ACTIVE.lock() {
++                if let Some(run) = state.as_mut().filter(|run| run.scope.token == self.token) {
++                    run.result[tunnel as usize] = (mode + 1) * 100 + code;
++                }
++            }
++        }
++    }
++
++    async fn attempt(addr: SocketAddr, mode: u32, index: NonZeroU32) -> io::Result<TcpStream> {
++        if mode == 0 { return TcpStream::connect(addr).await; }
++        let socket = TcpSocket::new_v4()?;
++        if mode == 2 {
++            socket2::SockRef::from(&socket).bind_device_by_index_v4(Some(index))?;
++        }
++        socket.bind(SocketAddr::new(LOCAL, 0))?;
++        socket.connect(addr).await
++    }
++
++    // Status byte 1 is the only successful hand-off. No protocol data is
++    // consumed until the selected socket and the current scope are validated.
++    type PairResult = Result<idevice::IdeviceSocket, u32>;
++
++    #[cfg(unix)]
++    async fn restricted_pair(scope: Scope, addr: SocketAddr) -> PairResult {
++        use std::os::fd::AsRawFd;
++        use tokio::io::AsyncReadExt;
++        let (mut stream, local) = tokio::net::UnixStream::pair().map_err(|_| 8u32)?;
++        if !(scope.open_pair)(local.as_raw_fd(), addr.port(), scope.index.get()) {
++            return Err(8);
++        }
++        drop(local);
++        let status = stream.read_u8().await.map_err(|_| 8u32)?;
++        match status {
++            1 => Ok(Box::new(stream)),
++            2..=11 | 22..=31 => Err(u32::from(status)),
++            _ => Err(8),
++        }
++    }
++
++    #[cfg(not(unix))]
++    async fn restricted_pair(_: Scope, _: SocketAddr) -> PairResult { Err(8) }
++
++    fn tcp_error(e: io::Error) -> u32 {
++        match e.kind() {
++            ErrorKind::TimedOut => 2,
++            ErrorKind::NetworkUnreachable => 3,
++            ErrorKind::HostUnreachable => 10,
++            ErrorKind::NetworkDown => 11,
++            ErrorKind::ConnectionRefused => 4,
++            ErrorKind::PermissionDenied => 5,
++            ErrorKind::AddrNotAvailable => 7,
++            _ => 6,
++        }
++    }
++
++    // BEGIN standalone checks
++    fn may_check(first: u32, second: u32, valid: bool) -> bool {
++        valid && matches!(first, 404 | 424) && second == 504
++    }
++
++    fn may_retry(check: u32, valid: bool) -> bool {
++        valid && check == 601
++    }
++
++    fn probe_port(local: SocketAddr, pairing: SocketAddr) -> bool {
++        local.ip() == LOCAL && local.port() >= 49152 && local.port() != pairing.port()
++    }
++
++    fn reflected(local: SocketAddr, source: SocketAddr, accepted: Option<SocketAddr>,
++                 remote: SocketAddr, observed: Option<SocketAddr>) -> bool {
++        source.ip() == LOCAL && source.port() != 0 && source.port() != local.port() &&
++            accepted == Some(local) && remote == SocketAddr::new(PEER, source.port()) &&
++            observed == Some(remote)
++    }
++    // END standalone checks
++
++    // Use the same interface for the listener and both outbound sockets.
++    // Never use an unspecified address, port reuse, DNS or a default route.
++    fn pinned(scope: Scope, bind_source: bool) -> Result<TcpSocket, u32> {
++        if !scope.valid() { return Err(7); }
++        let socket = TcpSocket::new_v4().map_err(tcp_error)?;
++        let bound = Some(scope.index);
++        let reference = socket2::SockRef::from(&socket);
++        reference.bind_device_by_index_v4(bound).map_err(|_| 12u32)?;
++        if reference.device_index_v4().ok() != Some(bound) || !scope.valid() { return Err(7); }
++        if bind_source {
++            socket.bind(SocketAddr::new(LOCAL, 0)).map_err(|_| 13u32)?;
++        }
++        Ok(socket)
++    }
++
++    async fn routed(scope: Scope, addr: SocketAddr, bind_source: bool) -> Result<TcpStream, u32> {
++        if addr.ip() != PEER || addr.port() == 0 { return Err(7); }
++        let socket = pinned(scope, bind_source)?;
++        if !scope.valid() { return Err(7); }
++        let stream = socket.connect(addr).await.map_err(tcp_error)?;
++        if !scope.valid() || stream.local_addr().ok().map(|a| a.ip()) != Some(LOCAL) ||
++            stream.peer_addr().ok() != Some(addr) ||
++            socket2::SockRef::from(&stream).device_index_v4().ok() != Some(Some(scope.index)) {
++            return Err(7);
++        }
++        Ok(stream)
++    }
++
++    async fn indexed_pair(scope: Scope, addr: SocketAddr, bind_source: bool) -> PairResult {
++        Ok(Box::new(routed(scope, addr, bind_source).await?))
++    }
++
++    // The packet provider swaps IPv4 addresses, preserving TCP ports. Test
++    // that round trip with an app-owned ephemeral listener and no payload.
++    // The listener and both streams are dropped even on timeout/cancellation.
++    async fn reflection(scope: Scope, pairing: SocketAddr) -> Result<(), u32> {
++        if pairing.ip() != PEER || pairing.port() == 0 { return Err(7); }
++        let socket = pinned(scope, true)?;
++        let local = socket.local_addr().map_err(|_| 13u32)?;
++        if !probe_port(local, pairing) {
++            return Err(13);
++        }
++        let listener = socket.listen(1).map_err(|_| 14u32)?;
++        if !scope.valid() || listener.local_addr().ok() != Some(local) ||
++            socket2::SockRef::from(&listener).device_index_v4().ok() != Some(Some(scope.index)) {
++            return Err(7);
++        }
++        let client = routed(scope, SocketAddr::new(PEER, local.port()), true).await?;
++        let source = client.local_addr().map_err(tcp_error)?;
++        let (accepted, remote) = listener.accept().await.map_err(tcp_error)?;
++        if !scope.valid() { return Err(7); }
++        if !reflected(local, source, accepted.local_addr().ok(), remote, accepted.peer_addr().ok()) {
++            return Err(15);
++        }
++        Ok(())
++    }
++
++    pub(super) async fn pair(scope: Option<Scope>, addr: SocketAddr)
++        -> io::Result<idevice::IdeviceSocket>
++    {
++        let Some(scope) = scope else { return Ok(Box::new(TcpStream::connect(addr).await?)) };
++        // Discovery can open another stream. Do not combine the last
++        // completed attempt's diagnostics with a later cancelled attempt.
++        if let Ok(mut state) = ACTIVE.lock() {
++            if let Some(run) = state.as_mut().filter(|run| run.scope.token == scope.token) {
++                run.first = 0;
++                run.reflection = 0;
++                run.retry = 0;
++                run.pair_ms = 0;
++                run.result = [0; 2];
++            }
++        }
++        if addr.ip() != PEER || addr.port() == 0 || !scope.valid() {
++            scope.note(false, 3, 7);
++            return Err(ErrorKind::AddrNotAvailable.into());
++        }
++        let mut mode = 3;
++        scope.note(false, mode, 0);
++        let started = std::time::Instant::now();
++        let mut result = tokio::time::timeout(Duration::from_millis(1650),
++            restricted_pair(scope, addr)).await.unwrap_or(Err(8));
++        let mut first = 0;
++        // NW waiting codes are offset by 20. Never retry after a bridge
++        // timeout, permission failure, route change or successful connection.
++        if let Err(code @ (2..=4 | 9..=11 | 22..=24 | 30..=31)) = &result {
++            if scope.valid() {
++                first = 400 + *code;
++                mode = 4;
++                scope.note(false, mode, 0);
++                result = tokio::time::timeout(Duration::from_millis(1050),
++                    indexed_pair(scope, addr, false)).await.unwrap_or(Err(2));
++            }
++        }
++        // Only two explicit refusals justify the experiment. No fallback on
++        // authentication, authorization, timeouts or a missing/stale route.
++        let mut check = 0;
++        let mut retry = 0;
++        let previous = (mode + 1) * 100 + result.as_ref().err().copied().unwrap_or(1);
++        if may_check(first, previous, scope.valid()) {
++            check = match tokio::time::timeout(Duration::from_millis(300),
++                reflection(scope, addr)).await {
++                Ok(Ok(())) => 601,
++                Ok(Err(code)) => 600 + code,
++                Err(_) => 602,
++            };
++            if may_retry(check, scope.valid()) {
++                // Reopen only the original device endpoint on the exact
++                // interface + local address that just completed a round trip.
++                result = tokio::time::timeout(Duration::from_millis(450),
++                    indexed_pair(scope, addr, true)).await.unwrap_or(Err(2));
++                retry = 700 + result.as_ref().err().copied().unwrap_or(1);
++            }
++        }
++        if !scope.valid() {
++            result = Err(7);
++            if retry != 0 { retry = 707; }
++        }
++        if let Ok(mut state) = ACTIVE.lock() {
++            if let Some(run) = state.as_mut().filter(|run| run.scope.token == scope.token) {
++                run.first = first;
++                run.reflection = check;
++                run.retry = retry;
++                run.result[0] = if check != 0 { previous } else {
++                    (mode + 1) * 100 + result.as_ref().err().copied().unwrap_or(1)
++                };
++                if check != 0 && retry == 0 && matches!(&result, Err(7)) {
++                    run.reflection = 607;
++                }
++                run.pair_ms = started.elapsed().as_millis().clamp(1, u32::MAX as u128) as u32;
++            }
++        }
++        result.map_err(|code| {
++            let kind = match code % 20 {
++                2 => ErrorKind::TimedOut,
++                3 | 10 | 11 => ErrorKind::NetworkUnreachable,
++                4 => ErrorKind::ConnectionRefused,
++                5 => ErrorKind::PermissionDenied,
++                7 => ErrorKind::AddrNotAvailable,
++                8 => ErrorKind::NotConnected,
++                _ => ErrorKind::Other,
++            };
++            io::Error::from(kind)
++        })
++    }
++
++    pub(super) async fn tunnel(scope: Option<Scope>, addr: SocketAddr)
++        -> io::Result<TcpStream>
++    {
++        let Some(scope) = scope else { return TcpStream::connect(addr).await };
++        if addr.ip() != PEER || addr.port() == 0 {
++            return Err(ErrorKind::InvalidInput.into());
++        }
++        let tunnel = true;
++        let mut mode = 0;
++        loop {
++            if !scope.valid() {
++                scope.note(tunnel, mode, 7);
++                return Err(ErrorKind::Interrupted.into());
++            }
++            scope.note(tunnel, mode, 0);
++            // A single discovery window is 5 s. No parallel sessions, no
++            // retransmission after verification and no new discovery targets.
++            let result = tokio::time::timeout(Duration::from_millis(950),
++                attempt(addr, mode, scope.index)).await;
++            let error = match result {
++                Ok(Ok(stream)) => {
++                    if !scope.valid() || stream.local_addr()?.ip() != LOCAL || stream.peer_addr()? != addr {
++                        scope.note(tunnel, mode, 7);
++                        return Err(ErrorKind::AddrNotAvailable.into());
++                    }
++                    scope.note(tunnel, mode, 1);
++                    return Ok(stream);
++                }
++                Ok(Err(e)) => e,
++                Err(_) => io::Error::from(ErrorKind::TimedOut),
++            };
++            let code = match error.kind() {
++                ErrorKind::TimedOut => 2,
++                ErrorKind::NetworkUnreachable | ErrorKind::HostUnreachable => 3,
++                ErrorKind::ConnectionRefused => 4,
++                ErrorKind::PermissionDenied => 5,
++                _ => 6,
++            };
++            scope.note(tunnel, mode, code);
++            let next = (scope.next)(mode, matches!(code, 2..=4), scope.valid());
++            if next != mode + 1 || next > 2 { return Err(error); }
++            mode = next;
++        }
++    }
++}
+diff --git a/Scripts/build-glide-pairing.sh b/Scripts/build-glide-pairing.sh
+index 1f3ca0159343b6f035818ea5f41fc143cb685dbc..40e08fcd0a1b1dcd8ee46a65e64d5ae9fe456eb0 100644
+--- a/Scripts/build-glide-pairing.sh
++++ b/Scripts/build-glide-pairing.sh
+@@ -206,6 +206,8 @@ python3 ../../Scripts/enable-quick-launch.py
+ # Backport iOS 27 Cryptex1 support only in the disposable build tree.
+ mkdir -p Vendor/idevice/idevice/src/services/cryptexd
+ patch --batch --forward -F 0 -p1 < "$project_root/Patches/idevice-cryptex.patch"
++# Cryptex requires quick_launch.rs at EOF before we add lab_direct.rs.
++python3 ../../Scripts/enable-lab-direct.py
+ cp "$project_root/Patches/pair-setup.rs" "$project_root/Patches/phone-ddi.rs" Rust/DeviceHubFFI/src/
+ bash Scripts/build-protocol-xcframework.sh
+ rsync -a Rust/Artifacts/DeviceHubFFI.xcframework/ ../devicehub/Rust/Artifacts/DeviceHubFFI.xcframework/
+diff --git a/Scripts/build-macos.sh b/Scripts/build-macos.sh
+index 0a6343c62f826aa6e5c5f6e7a80efdb4ee7f4ebb..3643189b9683401aa57d708b1a5bdf5d194ba75e 100644
+--- a/Scripts/build-macos.sh
++++ b/Scripts/build-macos.sh
+@@ -29,5 +29,13 @@ python3 Scripts/package-unsigned.py
+ echo 'For installation, open CellUseDemo.xcodeproj and select your signing team and connected iPhone.'
+ # Run integration tests after packaging so a failed host-only diagnostic can be
+ # investigated on the phone. Failure still fails this script and the CI job.
++echo 'Testing the production Swift pairing callback from a native worker'
++xcrun --sdk macosx swiftc -parse-as-library -swift-version 6 -Onone \
++  -strict-concurrency=complete -Xfrontend -enable-actor-data-race-checks \
++  -Xcc -IExamples/CellUseDemo -import-objc-header Tests/LabDirect/WorkerCheck.h \
++  Examples/CellUseDemo/LabPairLink.swift Tests/LabDirect/WorkerCheck.swift \
++  -framework Network -o .build/lab-worker-check
++.build/lab-worker-check
++python3 -B Tests/LabDirect/reflection.py --require-rust
+ swift test
+ swift test --package-path Runtime
+diff --git a/Scripts/enable-lab-direct.py b/Scripts/enable-lab-direct.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..fe9f69b7d73e69fa5960f7ddd670e7dd9070ee04
+--- /dev/null
++++ b/Scripts/enable-lab-direct.py
+@@ -0,0 +1,27 @@
++"""Modify the two outbound local TCP sockets in the temporary build only."""
++from pathlib import Path
++
++def once(text, old, new):
++    if text.count(old) != 1:
++        raise ValueError("Unexpected DeviceHub source: " + old)
++    return text.replace(old, new)
++
++def apply(root):
++    crate = root / 'Rust/DeviceHubFFI'
++    manifest = crate / 'Cargo.toml'
++    protocol = crate / 'src/protocol.rs'
++    cargo = once(manifest.read_text(), 'socket2 = "0.6"',
++                 'socket2 = { version = "0.6", features = ["all"] }')
++    text = protocol.read_text()
++    anchor = '    emitter.phase(DhConnectionPhase::VerifyingPairing, DhSessionState::Running)?;'
++    text = once(text, anchor, anchor + '\n    let lab_scope = lab_direct::snapshot();')
++    for arg, action in [('operation.service.endpoint', 'pair'), ('tunnel_endpoint', 'tunnel')]:
++        text = once(text, f'TcpStream::connect({arg}),',
++                    f'lab_direct::{action}(lab_scope, {arg}),')
++    body = (Path(__file__).resolve().parents[1] / 'Patches/lab-direct.rs').read_bytes()
++    (crate / 'src/lab_direct.rs').write_bytes(body)
++    protocol.write_text(text + '\ninclude!("lab_direct.rs");\n')
++    manifest.write_text(cargo)
++
++if __name__ == '__main__':
++    apply(Path.cwd())
+diff --git a/Tests/LabDirect/WorkerCheck.h b/Tests/LabDirect/WorkerCheck.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..541cfc7733b03d0aeefbe9b1f4003d439f5bc2b7
+--- /dev/null
++++ b/Tests/LabDirect/WorkerCheck.h
+@@ -0,0 +1,29 @@
++#pragma once
++#include "LabDirect.h"
++#include <pthread.h>
++
++typedef struct {
++    LabPairOpen callback;
++    unsigned completed;
++} LabWorkerProbe;
++
++static inline void *lab_check_thread(void *arg) {
++    LabWorkerProbe *probe = (LabWorkerProbe *)arg;
++    if (pthread_main_np()) return NULL;
++    // Both inputs fail guards before any descriptor, local route or network use.
++    // In 115 the Swift actor trap occurred before even entering these guards.
++    for (unsigned i = 0; i < 32; ++i) {
++        if (probe->callback(-1, 0, 1)) return NULL;
++        if (probe->callback(-1, 1, 0)) return NULL;
++        probe->completed += 2;
++    }
++    return NULL;
++}
++
++static inline bool lab_check_callback(LabPairOpen callback) {
++    if (!callback || !pthread_main_np()) return false;
++    LabWorkerProbe probe = {callback, 0};
++    pthread_t worker;
++    if (pthread_create(&worker, NULL, lab_check_thread, &probe) != 0) return false;
++    return pthread_join(worker, NULL) == 0 && probe.completed == 64;
++}
+diff --git a/Tests/LabDirect/WorkerCheck.swift b/Tests/LabDirect/WorkerCheck.swift
+new file mode 100644
+index 0000000000000000000000000000000000000000..3ea63e3a4919ec7554194824e9f7eafdd8d5ab8b
+--- /dev/null
++++ b/Tests/LabDirect/WorkerCheck.swift
+@@ -0,0 +1,18 @@
++import Foundation
++import Network
++
++@main
++struct WorkerCheck {
++    @MainActor static func main() {
++        precondition(lab_check_callback(LabPairLink.workerCallback))
++        precondition(LabPairLink.status(.posix(.ECONNREFUSED)) == 4)
++        precondition(LabPairLink.status(.posix(.ENETUNREACH)) == 3)
++        precondition(LabPairLink.status(.posix(.EHOSTUNREACH)) == 10)
++        precondition(LabPairLink.status(.posix(.ENETDOWN)) == 11)
++        precondition(LabPairLink.status(.posix(.EPERM)) == 5)
++        precondition(LabPairLink.status(.posix(.EACCES)) == 5)
++        precondition(LabPairLink.status(.posix(.ETIMEDOUT)) == 2)
++        precondition(LabPairLink.status(.posix(.EADDRNOTAVAIL)) == 7)
++        print("Lab 118 worker callback passed 64 off-main calls and 8 NW error mappings")
++    }
++}
+diff --git a/Tests/LabDirect/reflection.py b/Tests/LabDirect/reflection.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..bfd557f9ad640622a785789d83bf414c25abdf00
+--- /dev/null
++++ b/Tests/LabDirect/reflection.py
+@@ -0,0 +1,49 @@
++"""Test the production guards, then simulate the TCP handshake on loopback only."""
++from pathlib import Path
++import re, shutil, socket, subprocess, sys, tempfile
++
++here = Path(__file__).resolve().parent
++rust = (here.parents[1]/'Patches/lab-direct.rs').read_text(encoding='utf8')
++checks = rust.split('// BEGIN standalone checks')[1].split('// END standalone checks')[0]
++# Read thresholds from the live implementation on hosts without Rust.
++firsts, second = re.search(r'valid && matches!\(first, ([\d |]+)\) && second == (\d+)', checks).groups()
++permitted = {int(x) for x in firsts.split('|')}
++success = int(re.search(r'valid && check == (\d+)', checks)[1])
++assert {(a,b) for a in range(400,432) for b in range(500,516)
++        if a in permitted and b == int(second)} == {(404,504), (424,504)}
++assert success == 601
++assert 'local.ip() == LOCAL && local.port() >= 49152 && local.port() != pairing.port()' in checks
++assert 'remote == SocketAddr::new(PEER, source.port())' in checks
++assert 'accepted == Some(local)' in checks and 'observed == Some(remote)' in checks
++assert 'source.ip() == LOCAL && source.port() != 0 && source.port() != local.port()' in checks
++print('Reflection source gates passed (512 status combinations)')
++if shutil.which('rustc'):
++    with tempfile.TemporaryDirectory(dir=Path.cwd()) as d:
++        src = Path(d)/'policy.rs'
++        binary = src.with_suffix('.exe' if sys.platform=='win32' else '.bin')
++        constants = rust[rust.index('    const PEER:'):rust.index('    type OpenPair')]
++        src.write_text('use std::net::{IpAddr, Ipv4Addr, SocketAddr};\n'+constants+checks+
++                       (here/'reflection.rs').read_text(encoding='utf8'),encoding='utf8')
++        subprocess.run(['rustc','--edition=2024','--test',src,'-o',binary],check=True)
++        subprocess.run([binary],check=True)
++elif '--require-rust' in sys.argv:
++    raise RuntimeError('rustc is required for native tests')
++else:
++    print('SKIP native Rust policy tests (rustc unavailable)')
++
++# A stand-in for the socket lifecycle only. No actual device or VPN address.
++for _ in range(8):
++    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server, \
++         socket.socket(socket.AF_INET, socket.SOCK_STREAM) as client:
++        for sock in (server,client):
++            sock.settimeout(1)
++            sock.bind(('127.0.0.1',0))
++        server.listen(1)
++        client.connect(server.getsockname())
++        accepted, peer = server.accept()
++        with accepted:
++            assert peer == client.getsockname() == accepted.getpeername()
++            assert accepted.getsockname() == server.getsockname() == client.getpeername()
++            assert peer[1] != server.getsockname()[1]
++    assert all(sock.fileno()==-1 for sock in (accepted,server,client))
++print('8 local TCP handshake/cleanup simulations passed, no iOS VPN or pairing used')
+diff --git a/Tests/LabDirect/reflection.rs b/Tests/LabDirect/reflection.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7dda94c6bf5f154dac905d0f6dfc4611895d28b7
+--- /dev/null
++++ b/Tests/LabDirect/reflection.rs
+@@ -0,0 +1,37 @@
++#[test]
++fn only_double_refusal_starts_the_check() {
++    for first in 400..=431 {
++        for second in 500..=515 {
++            assert!(!may_check(first, second, false));
++            assert_eq!(may_check(first, second, true),
++                       (first == 404 || first == 424) && second == 504);
++        }
++    }
++    for status in 0..=731 {
++        assert!(!may_retry(status, false));
++        assert_eq!(may_retry(status, true), status == 601);
++    }
++}
++
++#[test]
++fn only_an_owned_ephemeral_port_and_the_reflected_tuple_pass() {
++    let pair = SocketAddr::new(PEER, 49152);
++    let local = SocketAddr::new(LOCAL, 54000);
++    let source = SocketAddr::new(LOCAL, 54001);
++    let remote = SocketAddr::new(PEER, 54001);
++    assert!(probe_port(local, pair));
++    for candidate in [pair, SocketAddr::new(LOCAL, 0), SocketAddr::new(LOCAL, 49151),
++                      SocketAddr::new(LOCAL, 49152), remote] {
++        assert!(!probe_port(candidate, pair));
++    }
++    assert!(reflected(local, source, Some(local), remote, Some(remote)));
++    for wrong in [local, remote, SocketAddr::new(LOCAL, 0)] {
++        assert!(!reflected(local, wrong, Some(local), remote, Some(remote)));
++    }
++    assert!(!reflected(local, source, None, remote, Some(remote)));
++    assert!(!reflected(local, source, Some(source), remote, Some(remote)));
++    assert!(!reflected(local, source, Some(local), source, Some(source)));
++    assert!(!reflected(local, source, Some(local), pair, Some(pair)));
++    assert!(!reflected(local, source, Some(local), remote, None));
++    assert!(!reflected(local, source, Some(local), remote, Some(pair)));
++}
+diff --git a/Tests/LabDirect/run.py b/Tests/LabDirect/run.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..ea29393061f028c94b76e8a48bb238a885f00a7f
+--- /dev/null
++++ b/Tests/LabDirect/run.py
+@@ -0,0 +1,108 @@
++"""Local Lab 118 checks. Optional argument is a DeviceHub root; inputs are read-only."""
++from pathlib import Path
++import os, shutil, subprocess, sys, tempfile
++tests=Path(__file__).resolve().parent
++root=tests.parents[1]
++demo=root/'Examples/CellUseDemo'
++cc=os.environ.get('CC') or shutil.which('cc') or shutil.which('gcc')
++assert cc, 'C compiler required'
++with tempfile.TemporaryDirectory(dir=Path.cwd()) as t:
++    tmp=Path(t)
++    for name, files in [('direct',[tests/'test.c']),('wire',[tests.parent/'Trojan/test_wire.c',demo/'TrojanWire.c'])]:
++        exe=tmp/(name+('.exe' if os.name=='nt' else ''))
++        subprocess.run([cc,'-std=c11','-fno-strict-aliasing','-Wall','-Wextra','-Werror','-I',demo,*files,'-o',exe],check=True)
++        subprocess.run([exe],check=True)
++    script=root/'Scripts/enable-lab-direct.py'
++    if len(sys.argv)>1:
++        crate=Path('Rust/DeviceHubFFI')
++        (tmp/crate/'src').mkdir(parents=True)
++        for path in (crate/'Cargo.toml',crate/'src/protocol.rs'):
++            shutil.copyfile(Path(sys.argv[1])/path, tmp/path)
++        protocol=tmp/crate/'src/protocol.rs'
++        before=protocol.read_text(encoding='utf-8')
++        subprocess.run([sys.executable,'-B',script],cwd=tmp,check=True)
++        text=protocol.read_text(encoding='utf-8')
++        assert text.count('lab_direct::pair(')==text.count('lab_direct::tunnel(')==1
++        assert (tmp/crate/'src/lab_direct.rs').read_bytes()==(root/'Patches/lab-direct.rs').read_bytes()
++        # Reverse just the insertion sites; all authentication code must be identical.
++        for target,flag in [('operation.service.endpoint','pair'),('tunnel_endpoint','tunnel')]:
++            text=text.replace('lab_direct::'+flag+'(lab_scope, '+target+')','TcpStream::connect('+target+')')
++        text=text.replace('\n    let lab_scope = lab_direct::snapshot();','').replace('\ninclude!("lab_direct.rs");\n','')
++        assert text==before
++        repeated=subprocess.run([sys.executable,'-B',script],cwd=tmp,capture_output=True)
++        assert repeated.returncode!=0
++        print('DeviceHub two call sites, unchanged verification, duplicate application rejection passed')
++    else:
++        print('SKIP DeviceHub fixture (pass DeviceHub root as first argument)')
++    home=(demo/'GlideHome.swift').read_text(encoding='utf-8')
++    model=(demo/'ProbeModel.swift').read_text(encoding='utf-8')
++    assert home.count('model.restoreForStart()')==2
++    assert 'lab115_end(token)' in model and 'guard directCandidate else { try await restorePhone(); return }' in model
++    assert 'shortcuts://' not in home+model and 'LabShortcutRun' not in home+model
++    steps=(root/'Scripts/build-glide-pairing.sh').read_text(encoding='utf-8')
++    assert steps.index('enable-quick-launch.py') < steps.index('idevice-cryptex.patch') < steps.index('enable-lab-direct.py') < steps.index('bash Scripts/build-protocol-xcframework.sh')
++    assert 'LabDirect.h' in (demo/'SkydiveBridge.h').read_text(encoding='utf-8')
++    print('Start, phone check and bridge wiring checked')
++    relay=(demo/'LabPairLink.swift').read_text(encoding='utf-8')
++    rust=(root/'Patches/lab-direct.rs').read_text(encoding='utf-8')
++    pair=rust.split('pub(super) async fn pair(',1)[1].split('pub(super) async fn tunnel(',1)[0]
++    arm=pair.split('let Some(scope) = scope else',1)[1].split('};',1)[1]
++    assert 'TcpStream::connect' not in arm and 'restricted_pair(scope, addr)' in arm
++    assert 'addr.ip() != PEER || addr.port() == 0' in arm
++    assert 'restricted_pair' not in rust.split('pub(super) async fn tunnel(',1)[1]
++    assert 'UnixStream::pair()' in rust and 'stream.read_u8().await.map_err(|_| 8u32)?' in rust
++    assert 'prohibitedInterfaceTypes' not in relay and 'requiredLocalEndpoint' not in relay
++    assert 'policy.requiredInterface = target' in relay
++    assert relay.index('lab117_match(') < relay.index('policy.requiredInterface = target') < relay.index('NWConnection(')
++    assert 'path.availableInterfaces' in relay and 'monitor?.cancel()' in relay
++    assert 'guard monitor != nil, !closed, !reported, link == nil' in relay
++    assert 'waitingCode = 20 + Self.status(error)' in relay
++    assert 'self.report(lab115_index() == self.index ? 9 : 7)' in relay
++    assert 'case .posix(.EHOSTUNREACH): return 10' in relay
++    assert 'case .posix(.ENETDOWN): return 11' in relay
++    indexed=rust.split('fn pinned(',1)[1].split('async fn indexed_pair(',1)[0]
++    assert indexed.count('socket.connect(addr)')==1
++    assert indexed.count('.device_index_v4()')==2
++    assert indexed.index('bind_device_by_index_v4(bound)') < indexed.index('.device_index_v4()') < indexed.index('socket.connect(addr)') < indexed.rindex('.device_index_v4()')
++    assert 'Some(LOCAL)' in indexed and 'Some(addr)' in indexed and indexed.count('!scope.valid()')>=3
++    assert 'if bind_source {' in indexed and 'socket.bind(SocketAddr::new(LOCAL, 0))' in indexed
++    assert arm.count('indexed_pair(scope, addr, false)')==arm.count('indexed_pair(scope, addr, true)')==1
++    assert arm.index('indexed_pair(scope, addr, false)') < arm.index('if may_check(first, previous, scope.valid())') < arm.index('reflection(scope, addr)') < arm.index('if may_retry(check, scope.valid())') < arm.index('indexed_pair(scope, addr, true)') < arm.rindex('result = Err(7);')
++    probe=rust.split('async fn reflection(',1)[1].split('pub(super) async fn pair(',1)[0]
++    assert probe.index('pinned(scope, true)') < probe.index('!probe_port(local, pairing)') < probe.index('socket.listen(1)') < probe.index('routed(scope, SocketAddr::new(PEER, local.port()), true)') < probe.index('listener.accept()') < probe.index('!reflected(')
++    assert 'device_index_v4()' in probe and 'listener.local_addr().ok() != Some(local)' in probe
++    assert all(x not in probe for x in ['write(', 'write_all(', '.send(', 'spawn(', 'loop {', 'unsafe ', 'println!'])
++    assert 'Duration::from_millis(300)' in arm and 'Duration::from_millis(450)' in arm
++    assert 'lab118_check(token, false)' in model and 'lab118_check(token, true)' in model
++    assert 'lab118_check(uint64_t token, bool retry)' in (demo/'LabDirect.h').read_text()
++    assert 'lab118_check(token: u64, retry: bool)' in rust
++    assert 'may_check(' not in rust.split('pub(super) async fn tunnel(',1)[1]
++    subprocess.run([sys.executable, '-B', tests/'reflection.py'],check=True)
++    assert 'lab117_first(token)' in model and 'lab117_first(token: u64)' in rust
++    # Check the exhaustive set of ranges from the production Rust retry arm.
++    import re
++    pattern=re.search(r'if let Err\(code @ \(([^)]+)\)\) = &result \{\s+if scope.valid\(\) \{', arm)
++    assert pattern
++    allowed=set()
++    for part in pattern.group(1).split(' | '):
++        low,high=map(int,part.split('..='))
++        allowed.update(range(low,high+1))
++    assert allowed=={2,3,4,9,10,11,22,23,24,30,31}
++    assert 'unwrap_or(Err(8))' in arm and 'mode = 4;' in arm
++    assert 'first = 400 + *code' in arm
++    print('NW interface selection, IP_BOUND_IF readback and retry policy source checks passed')
++    assert relay.count('NWConnection(host: "10.7.0.1"')==relay.count('NWConnection(')==1
++    code='\n'.join(line.split('//',1)[0] for line in relay.splitlines())
++    assert all(x not in code for x in ['NWListener','URLSession','NEVPNManager','print(','FileManager'])
++    assert 'lab115_path_ok(' in relay and 'Darwin.dup(borrowed)' in relay
++    assert model.count('lab115_arm(')==1
++    assert 'lab115_arm(token, LabPairLink.workerCallback)' in model
++    assert 'LabPairLink.open(' not in model
++    assert 'nonisolated static var workerCallback: LabPairOpen { labOpenPairOnWorker }' in relay
++    assert 'private func labOpenPairOnWorker(' in relay and 'LabPairLink.open(fd, port, index)' in relay
++    assert '@MainActor' not in code and 'DispatchQueue.main' not in code
++    assert 'lab_check_callback(LabPairLink.workerCallback)' in (tests/'WorkerCheck.swift').read_text()
++    assert 'pthread_create(' in (tests/'WorkerCheck.h').read_text()
++    assert '.build/lab-worker-check' in (root/'Scripts/build-macos.sh').read_text()
++    assert 'try await model.prepareOfflineControl()' in home
++    print('Lab 118 static policy checks passed (no device or Apple networking runtime used)')
+diff --git a/Tests/LabDirect/test.c b/Tests/LabDirect/test.c
+new file mode 100644
+index 0000000000000000000000000000000000000000..9b0945f228704a491e7c00510a6e68a00fd54551
+--- /dev/null
++++ b/Tests/LabDirect/test.c
+@@ -0,0 +1,146 @@
++// Synthetic interface list; no phone, network sockets or VPN required.
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <errno.h>
++#include <string.h>
++#define MSG_DONTWAIT 8
++#ifndef EWOULDBLOCK
++#define EWOULDBLOCK EAGAIN
++#endif
++static int outcome, reported_errno, calls;
++static int want_write;
++static uint8_t pipe_data[16384];
++static int fragmented, offset;
++static int fake_io(int fd, void *buf, int count, int flags, int writing) {
++    assert(fd == 9 && buf && count>0 && count<=16384);
++    assert(flags==MSG_DONTWAIT && writing==want_write);
++    calls++;
++    if (fragmented) {
++        if (calls%5==0) { errno=EAGAIN; return -1; }
++        int chunk=1+calls%137;
++        if (chunk>count) chunk=count;
++        assert(offset+chunk<=16384);
++        if (writing) memcpy(pipe_data+offset,buf,chunk);
++        else memcpy(buf,pipe_data+offset,chunk);
++        offset+=chunk;
++        return chunk;
++    }
++    errno=reported_errno;
++    return outcome;
++}
++#define send(f,b,n,m) fake_io(f,b,n,m,1)
++#define recv(f,b,n,m) fake_io(f,b,n,m,0)
++#define LAB115_MOCK 1
++#define IFF_UP 1
++#define AF_INET 2
++#define AF_INET6 30
++#define IN6_IS_ADDR_UNSPECIFIED(a) ((a)->kind == 0)
++#define IN6_IS_ADDR_LINKLOCAL(a) ((a)->kind == 1)
++struct in6_addr { int kind; };
++struct sockaddr { int sa_family; };
++struct sockaddr_in6 { int family; struct in6_addr sin6_addr; };
++struct sockaddr_in { int family; struct { uint32_t s_addr; } sin_addr; };
++struct ifaddrs { const char *ifa_name; struct sockaddr *ifa_addr; int ifa_flags; struct ifaddrs *ifa_next; };
++static struct ifaddrs *interfaces;
++static uint32_t ntohl(uint32_t x) { return x; }
++static int getifaddrs(struct ifaddrs **a) { *a = interfaces; return interfaces ? 0 : -1; }
++static uint32_t if_nametoindex(const char *name) { return (uint32_t)(name[4]-'0'); }
++static void freeifaddrs(struct ifaddrs *a) { assert(a==interfaces); }
++#include "LabDirect.h"
++
++bool lab115_begin(uint64_t token, uint32_t index, uint32_t (*read_index)(void),
++                  uint32_t (*next)(uint32_t,bool,bool), LabPairOpen open_pair) {
++    return open_pair && token == 2 && index == 4 && read_index() == 4 && next(0,true,true)==1;
++}
++static bool mock_open(int32_t fd, uint16_t port, uint32_t index) {
++    return fd >= 0 && port && index;
++}
++int main(void) {
++    const char *names[] = {NULL,"","utun","en0","pdp_ip0","utun0","utun5","utun4"};
++    unsigned comparisons=0;
++    for (int flags=0;flags<8;flags++) {
++        for (unsigned i=0;i<sizeof(names)/sizeof(*names);i++) {
++            uint32_t expected=(flags&1)?4:0;
++            uint32_t current=(flags&2)?4:5;
++            uint32_t candidate=(flags&4)?4:5;
++            assert(lab117_match(expected,current,candidate,names[i])==(flags==7 && i==7));
++            ++comparisons;
++        }
++    }
++    assert(!lab117_match(4,0,4,"utun4"));
++    assert(!lab117_match(4,4,0,"utun4"));
++    printf("%u exact VPN selection cases passed\n",comparisons+2);
++    uint8_t bytes[16384]={10,7,1,1};
++    for (int bits=0;bits<32;++bits) {
++        bytes[3]=(bits&1)?1:2;
++        assert(lab115_path_ok((bits&2)?4:0,(bits&4)?4:5,(bits&8)?bytes:NULL,
++                             (bits&16)?4:16)==(bits==31));
++    }
++    assert(lab115_transfer(-1,bytes,1,0)==-1);
++    assert(lab115_transfer(9,NULL,1,0)==-1);
++    assert(lab115_transfer(9,bytes,0,1)==-1);
++    assert(lab115_transfer(9,bytes,16385,1)==-1);
++    assert(!calls);
++    int scenarios[][3]={{1,0,1},{21,0,21},{16384,0,16384},{0,0,-1},{-1,EAGAIN,0},
++                        {-1,EWOULDBLOCK,0},{-1,EINTR,0},{-1,EPIPE,-1},{16385,0,-1}};
++    for (want_write=0;want_write<=1;want_write++) {
++        for (unsigned i=0;i<sizeof(scenarios)/sizeof(*scenarios);i++) {
++            outcome=scenarios[i][0];
++            reported_errno=scenarios[i][1];
++            assert(lab115_transfer(9,bytes,16384,want_write)==scenarios[i][2]);
++        }
++    }
++    assert(calls==18);
++    puts("32 source/path and 22 nonblocking bridge cases passed");
++    fragmented=1;
++    for (int i=0;i<16384;i++) bytes[i]=(uint8_t)(i*17+3);
++    for (want_write=1;want_write>=0;--want_write) {
++        offset=0;
++        if (!want_write) memset(bytes,0,sizeof(bytes));
++        for (int pos=0;pos<16384;) {
++            int done=lab115_transfer(9,bytes+pos,16384-pos,want_write);
++            assert(done>=0 && calls<10000);
++            pos+=done;
++        }
++        assert(offset==16384);
++    }
++    for (int i=0;i<16384;i++) assert(bytes[i]==(uint8_t)(i*17+3));
++    puts("16 KiB fragmented mock round trip with EAGAIN passed");
++    unsigned n=0;
++    for (uint32_t m=0;m<=4;m++) for (int bits=0;bits<4;bits++) {
++        uint32_t want=3;
++        if (bits==3 && m==0) want=1;
++        if (bits==3 && m==1) want=2;
++        assert(lab115_next(m,bits&1,bits&2)==want);
++        n++;
++    }
++    assert(!lab115_index());
++    struct sockaddr_in source={AF_INET,{0x0a070101u}}, link={AF_INET,{0xa9fe0012u}};
++    struct sockaddr_in6 radio={AF_INET6,{2}};
++    struct ifaddrs cell={"pdp_ip0",(struct sockaddr *)&radio,1,NULL};
++    struct ifaddrs vpn={"utun4",(struct sockaddr *)&source,1,&cell};
++    struct ifaddrs wifi={"en0",(struct sockaddr *)&link,1,&vpn};
++    struct ifaddrs other={"utun5",(struct sockaddr *)&source,1,&wifi};
++    interfaces=&wifi;
++    assert(!lab115_arm(2,NULL));
++    assert(lab115_arm(2,mock_open));
++    for (int bits=0; bits<128; ++bits) {
++        cell.ifa_flags=bits&1;
++        vpn.ifa_flags=(bits>>1)&1;
++        radio.sin6_addr.kind=(bits&4)?2:1;
++        link.sin_addr.s_addr=(bits&8)?0xc0a80101u:0xa9fe0012u;
++        interfaces=(bits&16)?&other:&wifi;
++        source.sin_addr.s_addr=(bits&32)?0x0a070102u:0x0a070101u;
++        vpn.ifa_name=(bits&64)?"utun0":"utun4";
++        // If the first tunnel is down, the second may be the only valid one.
++        uint32_t want=0;
++        if ((bits&5)==5 && !(bits&40)) {
++            if (!(bits&2)) want=(bits&16)?5:0;
++            else if (!(bits&80)) want=4;
++        }
++        assert(lab115_index()==want);
++        ++n;
++    }
++    printf("%u route and retry cases passed\n", n);
++}
